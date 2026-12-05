@@ -1,0 +1,339 @@
+modules:
+  # ------------------------------------------------------------------ Jira
+  jira:issueContext:
+    - key: precedent-issue-context
+      title: Precedent
+      label: Decision check
+      resource: issue-ui
+      render: native
+      resolver:
+        function: resolver
+      dynamicProperties:
+        function: issue-status
+  jira:globalPage:
+    - key: precedent-ledger
+      title: Decision Ledger
+      resource: ledger-ui
+      render: native
+      resolver:
+        function: resolver
+
+  # ------------------------------------------------------------------ Confluence
+  confluence:contentBylineItem:
+    - key: precedent-byline
+      title: Precedent
+      resource: byline-ui
+      render: native
+      resolver:
+        function: resolver
+  confluence:globalPage:
+    - key: precedent-ledger-confluence
+      title: Decision Ledger
+      route: decision-ledger
+      resource: ledger-ui
+      render: native
+      resolver:
+        function: resolver
+
+  # ------------------------------------------------------------------ Rovo
+  rovo:agent:
+    - key: precedent-agent
+      name: Precedent
+      description: Knows what your team already decided, and why. Checks proposals,
+        issues and plans against the decision ledger and records new decisions.
+      prompt: resource:agent-prompts;precedent.txt
+      conversationStarters:
+        - Does this issue contradict any of our decisions?
+        - Why did we choose our current database?
+        - Record a decision from this page
+        - Which open issues conflict with our decisions?
+      actions:
+        - search-decisions
+        - get-decision
+        - check-against-decisions
+        - record-decision
+        - supersede-decision
+        - list-conflicts
+        - import-page
+      followUpPrompt: Suggest one short next step, such as checking a related issue,
+        opening the source decision, or proposing a superseding decision.
+  rovo:mcp:
+    - key: precedent-mcp
+      name: Precedent decisions
+      tools:
+        - search-decisions
+        - get-decision
+        - check-against-decisions
+        - record-decision
+        - list-conflicts
+
+  action:
+    - key: search-decisions
+      name: Search decisions
+      function: action-search
+      actionVerb: GET
+      description: Search the team's decision ledger (choices made, options rejected and why). Use it for "why did we..." or "have we decided anything about..." questions. Returns ids (DEC-n), titles, status, chosen and rejected options.
+      inputs:
+        query:
+          title: Query
+          type: string
+          required: false
+          description: Words to search for, e.g. a technology, vendor or topic such as
+            "database" or "Auth0"
+        status:
+          title: Status
+          type: string
+          required: false
+          description: Filter by status - active, proposed, superseded or deprecated
+        tag:
+          title: Tag
+          type: string
+          required: false
+          description: Filter by a single tag such as "auth" or "mobile"
+        limit:
+          title: Limit
+          type: integer
+          required: false
+          description: Maximum number of decisions to return (default 10, max 25)
+    - key: get-decision
+      name: Get decision
+      function: action-get
+      actionVerb: GET
+      description: Get one decision from the ledger by id (for example DEC-3),
+        including rejected options with reasons, rationale and what superseded
+        it.
+      inputs:
+        decisionId:
+          title: Decision id
+          type: string
+          required: true
+          description: The decision id, for example DEC-3
+    - key: check-against-decisions
+      name: Check against decisions
+      function: action-check
+      actionVerb: GET
+      description: Check a proposal, plan or Jira issue against the team's decisions. Returns verdicts (conflict, possible, aligned, related) with the original rejection reason and evidence. Call before adopting, replacing or removing a technology or vendor.
+      inputs:
+        text:
+          title: Proposal text
+          type: string
+          required: false
+          description: The plan or proposal to check, in plain language. Leave empty to
+            check the current Jira issue.
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: A Jira issue key to check instead of text, for example PROJ-42
+        tags:
+          title: Tags
+          type: string
+          required: false
+          description: Optional comma-separated topics that scope the proposal, e.g.
+            "auth, mobile"
+    - key: record-decision
+      name: Record decision
+      function: action-record
+      actionVerb: CREATE
+      description: >
+        Record a new decision in the ledger. Provide the chosen option, the
+        rejected options with the reason each was rejected, and the rationale.
+        Only call this after the user confirms the decision text.
+      inputs:
+        statement:
+          title: Decision statement
+          type: string
+          required: false
+          description: The decision in one sentence, e.g. "Use Kafka instead of RabbitMQ
+            because analytics needs replay"
+        title:
+          title: Title
+          type: string
+          required: false
+          description: Short title for the decision
+        chosen:
+          title: Chosen option
+          type: string
+          required: false
+          description: The option the team chose
+        rejected:
+          title: Rejected options
+          type: string
+          required: false
+          description: Rejected options with reasons, one per line or separated by
+            semicolons, formatted "Option - reason"
+        rationale:
+          title: Rationale
+          type: string
+          required: false
+          description: Why the chosen option won
+        tags:
+          title: Tags
+          type: string
+          required: false
+          description: Comma-separated topics, e.g. "auth, identity"
+        status:
+          title: Status
+          type: string
+          required: false
+          description: active (default) or proposed
+        reviewBy:
+          title: Review by
+          type: string
+          required: false
+          description: Optional ISO date when the decision should be revisited
+        sourceUrl:
+          title: Source URL
+          type: string
+          required: false
+          description: Link to where the decision was discussed
+    - key: supersede-decision
+      name: Supersede decision
+      function: action-supersede
+      actionVerb: UPDATE
+      description: Replace an existing decision with a new one. The old decision is
+        marked superseded and linked to the new one. Only call after the user
+        explicitly confirms.
+      inputs:
+        decisionId:
+          title: Decision to supersede
+          type: string
+          required: true
+          description: Id of the decision being replaced, e.g. DEC-3
+        statement:
+          title: New decision statement
+          type: string
+          required: false
+          description: The new decision in one sentence
+        title:
+          title: Title
+          type: string
+          required: false
+          description: Short title for the new decision
+        chosen:
+          title: Chosen option
+          type: string
+          required: false
+          description: The option now chosen
+        rejected:
+          title: Rejected options
+          type: string
+          required: false
+          description: Rejected options with reasons, "Option - reason", separated by
+            semicolons
+        rationale:
+          title: Rationale
+          type: string
+          required: false
+          description: Why the decision changed
+    - key: list-conflicts
+      name: List open conflicts
+      function: action-conflicts
+      actionVerb: GET
+      description: List open Jira issues that currently conflict with recorded
+        decisions, optionally for one project or one decision.
+      inputs:
+        project:
+          title: Project key
+          type: string
+          required: false
+          description: Only issues in this Jira project, e.g. PROJ
+        decisionId:
+          title: Decision id
+          type: string
+          required: false
+          description: Only conflicts with this decision, e.g. DEC-3
+    - key: import-page
+      name: Import decisions from page
+      function: action-import-page
+      actionVerb: CREATE
+      description: Read a Confluence page (the current page if none is given) and add
+        the decisions on it - ADRs and /decision items - to the ledger.
+      inputs:
+        pageId:
+          title: Page id
+          type: string
+          required: false
+          description: Confluence page id. Leave empty to use the page the user is viewing.
+
+  # ------------------------------------------------------------------ Events
+  trigger:
+    - key: issue-events
+      function: on-issue-event
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+    - key: page-events
+      function: on-page-event
+      events:
+        - avi:confluence:created:page
+        - avi:confluence:updated:page
+  scheduledTrigger:
+    - key: daily-confluence-sync
+      function: daily-sync
+      interval: day
+
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: issue-status
+      handler: index.issueContextStatus
+    - key: on-issue-event
+      handler: index.onIssueEvent
+    - key: on-page-event
+      handler: index.onPageEvent
+    - key: daily-sync
+      handler: index.dailySync
+      timeoutSeconds: 55
+    - key: action-search
+      handler: index.searchDecisionsAction
+    - key: action-get
+      handler: index.getDecisionAction
+    - key: action-check
+      handler: index.checkAgainstDecisionsAction
+    - key: action-record
+      handler: index.recordDecisionAction
+    - key: action-supersede
+      handler: index.supersedeDecisionAction
+    - key: action-conflicts
+      handler: index.listConflictsAction
+    - key: action-import-page
+      handler: index.importPageAction
+
+resources:
+  - key: issue-ui
+    path: src/frontend/issue.jsx
+  - key: ledger-ui
+    path: src/frontend/ledger.jsx
+  - key: byline-ui
+    path: src/frontend/byline.jsx
+  - key: agent-prompts
+    path: prompts
+
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.summary
+    - read:page:confluence
+    - read:label:confluence
+    - search:confluence
+    - read:graph:issue:jira
+    - read:graph:pull-request:external
+    - read:graph:page:confluence
+    - read:graph:user:atlassian
+
+app:
+  id: ari:cloud:ecosystem::app/8cde0cc4-a4da-4ac1-af11-042895152865
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false

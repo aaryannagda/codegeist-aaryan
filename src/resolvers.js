@@ -1,0 +1,265 @@
+// UI Kit resolvers for the Jira issue panel, the Decision Ledger page and the Confluence byline.
+
+import Resolver from '@forge/resolver';
+import { deleteDecision, getCheck, getDecision, getSettings, listChecks, listDecisions, recentActivity, saveCheck, saveDecision, saveSettings } from './store/index.js';
+import { acknowledge, checkIssue, checkPage, checkProposal, openConflicts, scanBacklog, unacknowledge } from './services/checker.js';
+import { createDecision, loadSampleDecisions, supersedeDecision, updateDecision, STATUSES } from './services/decisions.js';
+import { importFromConfluence, ingestPage } from './services/ingest.js';
+import { getPage } from './services/atlassian.js';
+import { linkedPullRequests, pagePeople } from './services/graph.js';
+import { SAMPLE_PROPOSALS } from './engine/samples.js';
+import { getAppContext } from '@forge/api';
+
+const resolver = new Resolver();
+
+function appUuid() {
+  try {
+    const ari = getAppContext?.()?.appAri;
+    const s = typeof ari === 'string' ? ari : ari?.toString?.() || '';
+    return s.split('/').pop() || null;
+  } catch {
+    return null;
+  }
+}
+
+const accountOf = (req) => req.context?.accountId || null;
+const cloudOf = (req) => req.context?.cloudId || null;
+
+function decisionCard(d) {
+  if (!d) return null;
+  return {
+    id: d.id,
+    title: d.title,
+    chosen: d.chosen,
+    rejected: d.rejected || [],
+    rationale: d.rationale,
+    summary: d.summary,
+    status: d.status,
+    tags: d.tags || [],
+    owner: d.owner || null,
+    decidedAt: d.decidedAt,
+    reviewBy: d.reviewBy || null,
+    supersededBy: d.supersededBy || null,
+    supersedes: d.supersedes || null,
+    proposedToSupersede: d.proposedToSupersede || null,
+    source: d.source || { type: 'manual' },
+  };
+}
+
+async function enrichFindings(findings) {
+  const out = [];
+  for (const f of findings) out.push({ ...f, decision: decisionCard(await getDecision(f.decisionId)) });
+  return out;
+}
+
+async function peopleFor(req, decisions) {
+  const result = {};
+  for (const d of decisions.filter((x) => x?.source?.pageId).slice(0, 3)) {
+    result[d.id] = await pagePeople(cloudOf(req), d.source.pageId);
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------- Jira issue panel
+
+resolver.define('getIssueView', async (req) => {
+  const key = req.payload?.issueKey || req.context?.extension?.issue?.key;
+  if (!key) return { error: 'No issue in context' };
+  const decisions = await listDecisions();
+  if (!decisions.length) return { empty: true, issueKey: key };
+  // checkIssue returns the stored result when neither the issue nor the ledger changed
+  const check = await checkIssue(key, { force: Boolean(req.payload?.force), actor: accountOf(req) });
+  const findings = await enrichFindings(check.findings);
+  const conflicting = openConflicts(check);
+  const prs = conflicting.length ? await linkedPullRequests(cloudOf(req), check.issueId) : { items: [] };
+  const people = conflicting.length ? await peopleFor(req, findings.filter((f) => conflicting.some((c) => c.decisionId === f.decisionId)).map((f) => f.decision)) : {};
+  return { issueKey: key, check: { ...check, findings }, prs, people, ledgerSize: decisions.length };
+});
+
+resolver.define('recheckIssue', async (req) => {
+  const key = req.payload?.issueKey || req.context?.extension?.issue?.key;
+  await checkIssue(key, { force: true, actor: accountOf(req) });
+  return { ok: true };
+});
+
+resolver.define('acknowledgeFinding', async (req) => {
+  const { kind = 'issue', id, decisionId, note } = req.payload || {};
+  return acknowledge(kind, id, decisionId, { note, accountId: accountOf(req) });
+});
+
+resolver.define('unacknowledgeFinding', async (req) => {
+  const { kind = 'issue', id, decisionId } = req.payload || {};
+  return unacknowledge(kind, id, decisionId);
+});
+
+/** From an issue: "we think the decision should change" -> a proposed decision that would supersede it. */
+resolver.define('proposeChange', async (req) => {
+  const { decisionId, issueKey, statement, chosen, rejected, rationale } = req.payload || {};
+  const old = await getDecision(decisionId);
+  if (!old) return { ok: false, problems: [`No decision ${decisionId}`] };
+  const created = await createDecision(
+    {
+      statement,
+      chosen,
+      rejected,
+      rationale,
+      tags: old.tags,
+      status: 'proposed',
+      title: chosen ? `Use ${chosen} (proposed change to ${old.id})` : undefined,
+      source: { type: 'jira', issueKey, url: req.payload?.issueUrl || null },
+    },
+    accountOf(req)
+  );
+  if (!created.ok) return created;
+  const proposal = await saveDecision({ ...created.decision, proposedToSupersede: old.id });
+  if (issueKey) await acknowledge('issue', issueKey, old.id, { note: `Proposed ${proposal.id} to supersede ${old.id}`, accountId: accountOf(req) });
+  return { ok: true, decision: decisionCard(proposal) };
+});
+
+// ---------------------------------------------------------------- Ledger page
+
+resolver.define('getLedger', async () => {
+  const [decisions, checks, pageChecks, activity, settings] = await Promise.all([
+    listDecisions(),
+    listChecks('issue'),
+    listChecks('page'),
+    recentActivity(20),
+    getSettings(),
+  ]);
+  const conflicts = [...checks, ...pageChecks]
+    .map((c) => ({ c, open: openConflicts(c) }))
+    .filter(({ open }) => open.length)
+    .map(({ c, open }) => ({
+      kind: c.kind,
+      id: c.id,
+      title: c.title,
+      url: c.url,
+      status: c.status || '',
+      done: c.statusCategory === 'done',
+      checkedAt: c.checkedAt,
+      findings: open.map((f) => ({ decisionId: f.decisionId, verdict: f.verdict, explanation: f.explanation, option: f.signal?.option || null })),
+    }))
+    .sort((a, b) => (a.done === b.done ? b.checkedAt.localeCompare(a.checkedAt) : a.done ? 1 : -1));
+
+  const perDecision = {};
+  for (const c of checks) {
+    for (const f of c.findings || []) {
+      const slot = (perDecision[f.decisionId] ||= { conflicts: 0, aligned: 0 });
+      if ((f.verdict === 'conflict' || f.verdict === 'possible') && !f.acknowledged) slot.conflicts += 1;
+      if (f.verdict === 'aligned') slot.aligned += 1;
+    }
+  }
+  const now = new Date();
+  const stats = {
+    total: decisions.length,
+    active: decisions.filter((d) => d.status === 'active').length,
+    proposed: decisions.filter((d) => d.status === 'proposed').length,
+    superseded: decisions.filter((d) => d.status === 'superseded').length,
+    reviewDue: decisions.filter((d) => d.status === 'active' && d.reviewBy && new Date(d.reviewBy) < now).length,
+    openConflicts: conflicts.filter((c) => !c.done).length,
+    checked: checks.length + pageChecks.length,
+  };
+  return {
+    decisions: decisions.map((d) => ({ ...decisionCard(d), usage: perDecision[d.id] || { conflicts: 0, aligned: 0 } })),
+    conflicts,
+    activity,
+    stats,
+    settings,
+    statuses: STATUSES,
+    sampleProposals: SAMPLE_PROPOSALS,
+    appId: appUuid(),
+  };
+});
+
+resolver.define('getDecisionDetail', async (req) => {
+  const d = await getDecision(req.payload?.id);
+  if (!d) return { error: 'Not found' };
+  const checks = [...(await listChecks('issue')), ...(await listChecks('page'))];
+  const related = checks
+    .map((c) => ({ c, f: (c.findings || []).find((f) => f.decisionId === d.id) }))
+    .filter(({ f }) => f)
+    .map(({ c, f }) => ({ kind: c.kind, id: c.id, title: c.title, url: c.url, verdict: f.verdict, acknowledged: f.acknowledged || null, explanation: f.explanation }))
+    .sort((a, b) => ['conflict', 'possible', 'aligned', 'related'].indexOf(a.verdict) - ['conflict', 'possible', 'aligned', 'related'].indexOf(b.verdict));
+  const people = d.source?.pageId ? await pagePeople(cloudOf(req), d.source.pageId) : null;
+  const lineage = [];
+  let cursor = d;
+  for (let i = 0; i < 5 && cursor?.supersedes; i++) {
+    cursor = await getDecision(cursor.supersedes);
+    if (cursor) lineage.push({ id: cursor.id, title: cursor.title, status: cursor.status });
+  }
+  const successor = d.supersededBy ? decisionCard(await getDecision(d.supersededBy)) : null;
+  return { decision: decisionCard(d), related, people, lineage, successor };
+});
+
+resolver.define('createDecision', async (req) => createDecision({ ...req.payload, source: { type: 'manual' } }, accountOf(req)));
+
+resolver.define('updateDecision', async (req) => updateDecision(req.payload?.id, req.payload?.patch || {}, accountOf(req)));
+
+resolver.define('deleteDecision', async (req) => ({ ok: await deleteDecision(req.payload?.id) }));
+
+resolver.define('acceptProposal', async (req) => {
+  const proposal = await getDecision(req.payload?.id);
+  if (!proposal?.proposedToSupersede) return updateDecision(req.payload?.id, { status: 'active' }, accountOf(req));
+  const old = await getDecision(proposal.proposedToSupersede);
+  const accepted = await saveDecision({ ...proposal, status: 'active', supersedes: old?.id, proposedToSupersede: null });
+  if (old) await saveDecision({ ...old, status: 'superseded', supersededBy: accepted.id });
+  return { ok: true, decision: decisionCard(accepted) };
+});
+
+resolver.define('supersedeDecision', async (req) => supersedeDecision(req.payload?.id, req.payload?.replacement || {}, accountOf(req)));
+
+resolver.define('checkText', async (req) => {
+  const text = String(req.payload?.text || '').slice(0, 20000);
+  if (!text.trim()) return { findings: [], counts: { conflict: 0, possible: 0, aligned: 0, related: 0 } };
+  const res = await checkProposal(text, { tags: req.payload?.tags || [] });
+  return { ...res, findings: await enrichFindings(res.findings) };
+});
+
+resolver.define('scanBacklog', async (req) => scanBacklog({ jql: req.payload?.jql, max: 30, actor: accountOf(req) }));
+
+resolver.define('importConfluence', async () => {
+  const settings = await getSettings();
+  try {
+    return await importFromConfluence({ labels: settings.scanLabels, includeRecent: true, max: 30 });
+  } catch (e) {
+    return { error: `Confluence import failed: ${e.message}. Is Precedent installed in Confluence on this site?` };
+  }
+});
+
+resolver.define('loadSamples', async (req) => ({ created: await loadSampleDecisions(accountOf(req)) }));
+
+resolver.define('saveSettings', async (req) => {
+  const patch = {};
+  const p = req.payload || {};
+  if (typeof p.autoComment === 'boolean') patch.autoComment = p.autoComment;
+  if (typeof p.checkPages === 'boolean') patch.checkPages = p.checkPages;
+  if (['strict', 'balanced', 'eager'].includes(p.sensitivity)) patch.sensitivity = p.sensitivity;
+  if (p.scanLabels) patch.scanLabels = String(p.scanLabels).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return saveSettings(patch);
+});
+
+// ---------------------------------------------------------------- Confluence byline
+
+resolver.define('getPageView', async (req) => {
+  const pageId = req.payload?.pageId || req.context?.extension?.content?.id;
+  if (!pageId) return { error: 'No page in context' };
+  const decisions = await listDecisions();
+  const page = await getPage(pageId, { asUser: true }).catch(() => null);
+  if (!page) return { error: 'Could not read this page' };
+  let check = await getCheck('page', pageId);
+  if (!check || req.payload?.force || (page.version && check.version !== page.version)) {
+    check = await checkPage(pageId, { page });
+    check = await saveCheck('page', pageId, { ...check, version: page.version });
+  }
+  const own = decisions.filter((d) => d.source?.pageId === String(pageId)).map(decisionCard);
+  return { pageId, title: page.title, check: { ...check, findings: await enrichFindings(check.findings) }, own, ledgerSize: decisions.length };
+});
+
+resolver.define('importPage', async (req) => {
+  const pageId = req.payload?.pageId || req.context?.extension?.content?.id;
+  const res = await ingestPage(pageId);
+  await checkPage(pageId).catch(() => null);
+  return res;
+});
+
+export const handler = resolver.getDefinitions();

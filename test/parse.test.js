@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { parseDecisionSentence, parseRejectedList, titleFor } from '../src/engine/parseDecision.js';
+import { adfToText, extractDecisionItems, extractDecisionsFromPage, mapStatus } from '../src/engine/adf.js';
+
+// --- tiny ADF builders -------------------------------------------------------
+const t = (text) => ({ type: 'text', text });
+const p = (...c) => ({ type: 'paragraph', content: c.map((x) => (typeof x === 'string' ? t(x) : x)) });
+const h = (level, text) => ({ type: 'heading', attrs: { level }, content: [t(text)] });
+const ul = (...items) => ({ type: 'bulletList', content: items.map((i) => ({ type: 'listItem', content: [p(i)] })) });
+const cell = (text, header = false) => ({ type: header ? 'tableHeader' : 'tableCell', content: [p(text)] });
+const table = (...rows) => ({
+  type: 'table',
+  content: rows.map((r, i) => ({ type: 'tableRow', content: r.map((c) => cell(c, i === 0)) })),
+});
+const decision = (localId, text) => ({
+  type: 'decisionList',
+  content: [{ type: 'decisionItem', attrs: { localId, state: 'DECIDED' }, content: [t(text)] }],
+});
+const doc = (...content) => ({ type: 'doc', version: 1, content });
+
+describe('parseDecisionSentence', () => {
+  it('parses use X instead of Y because Z', () => {
+    const r = parseDecisionSentence('We will use Keycloak for SSO instead of Firebase Auth because we need on-prem installs');
+    expect(r.chosen).toBe('Keycloak');
+    expect(r.rejected.map((x) => x.option)).toEqual(['Firebase Auth']);
+    expect(r.rationale).toBe('we need on-prem installs');
+  });
+
+  it('parses drop X in favour of Y', () => {
+    const r = parseDecisionSentence('Drop MongoDB in favour of PostgreSQL since we need transactions');
+    expect(r.chosen).toBe('PostgreSQL');
+    expect(r.rejected.map((x) => x.option)).toEqual(['MongoDB']);
+  });
+
+  it('parses lists of rejected options', () => {
+    const r = parseDecisionSentence('Standardize on Kafka rather than RabbitMQ or direct HTTP calls');
+    expect(r.chosen).toBe('Kafka');
+    expect(r.rejected.map((x) => x.option)).toEqual(['RabbitMQ', 'direct HTTP calls']);
+  });
+
+  it('parses migrate from X to Y', () => {
+    const r = parseDecisionSentence('Migrate from Jenkins to GitHub Actions');
+    expect(r.chosen).toBe('GitHub Actions');
+    expect(r.rejected.map((x) => x.option)).toEqual(['Jenkins']);
+  });
+
+  it('parses negative decisions', () => {
+    const r = parseDecisionSentence("We won't use LaunchDarkly; flags must work offline");
+    expect(r.rejected.map((x) => x.option)).toContain('LaunchDarkly');
+  });
+
+  it('builds a short title', () => {
+    expect(titleFor(parseDecisionSentence('We will use Keycloak for single sign-on instead of Auth0'))).toBe('Use Keycloak for single sign-on instead of Auth0'.slice(0, 31));
+  });
+});
+
+describe('parseRejectedList', () => {
+  it('splits option: reason lines', () => {
+    expect(parseRejectedList('Auth0: too expensive\nFirebase Auth - no on-prem')).toEqual([
+      { option: 'Auth0', reason: 'too expensive' },
+      { option: 'Firebase Auth', reason: 'no on-prem' },
+    ]);
+  });
+});
+
+describe('ADF readers', () => {
+  it('flattens ADF to text', () => {
+    expect(adfToText(doc(p('Hello ', 'world'), ul('a', 'b')))).toContain('Hello world');
+  });
+
+  it('finds decision items', () => {
+    const items = extractDecisionItems(doc(p('Notes'), decision('d1', 'Use Kafka instead of RabbitMQ because we need replay')));
+    expect(items).toEqual([{ localId: 'd1', state: 'DECIDED', text: 'Use Kafka instead of RabbitMQ because we need replay' }]);
+  });
+
+  it('extracts an ADR (MADR layout)', () => {
+    const page = doc(
+      h(2, 'Status'),
+      p('Accepted'),
+      h(2, 'Context'),
+      p('Checkout needs transactions across orders and payments.'),
+      h(2, 'Considered options'),
+      ul('PostgreSQL - transactional, runs on-prem', 'MongoDB - flexible schema', 'DynamoDB - managed, AWS only'),
+      h(2, 'Decision outcome'),
+      p('Chosen option: "PostgreSQL", because it is the only option with multi-row transactions that also runs on-prem.')
+    );
+    const [d] = extractDecisionsFromPage(page, { title: 'ADR-012: Database for checkout', labels: ['adr'] });
+    expect(d.kind).toBe('adr');
+    expect(d.title).toBe('Database for checkout');
+    expect(d.chosen).toBe('PostgreSQL');
+    expect(d.rejected.map((r) => r.option)).toEqual(['MongoDB', 'DynamoDB']);
+    expect(d.rejected[0].reason).toBe('flexible schema');
+    expect(d.status).toBe('active');
+  });
+
+  it("extracts Atlassian's Decision template (property + options tables)", () => {
+    const page = doc(
+      table(['Status', 'DECIDED'], ['Impact', 'HIGH'], ['Outcome', 'We go with Unleash because flags must work on-prem']),
+      h(2, 'Options considered'),
+      table(['', 'Option 1: Unleash', 'Option 2: LaunchDarkly'], ['Description', 'Self-hosted', 'SaaS'])
+    );
+    const [d] = extractDecisionsFromPage(page, { title: 'Feature flag provider' });
+    expect(d.chosen).toBe('Unleash');
+    expect(d.rejected.map((r) => r.option)).toEqual(['LaunchDarkly']);
+    expect(d.status).toBe('active');
+  });
+
+  it('reads superseded status', () => {
+    const page = doc(h(2, 'Status'), p('Superseded by ADR-14'), h(2, 'Decision'), p('Use MongoDB for the catalogue instead of MySQL'));
+    const [d] = extractDecisionsFromPage(page, { title: 'ADR-3 Catalogue store', labels: ['adr'] });
+    expect(d.status).toBe('superseded');
+    expect(d.supersededByRef).toBe('ADR-14');
+  });
+
+  it('extracts inline decisions from ordinary meeting notes', () => {
+    const page = doc(h(1, 'Weekly sync'), p('Discussed flags.'), decision('x9', 'Use Kafka instead of RabbitMQ because analytics needs replay'));
+    const out = extractDecisionsFromPage(page, { title: 'Weekly sync 2026-11-30' });
+    expect(out).toHaveLength(1);
+    expect(out[0].kind).toBe('item');
+    expect(out[0].chosen).toBe('Kafka');
+  });
+
+  it('maps statuses', () => {
+    expect(mapStatus('IN PROGRESS')).toBe('proposed');
+    expect(mapStatus('Accepted')).toBe('active');
+    expect(mapStatus('Deprecated')).toBe('deprecated');
+  });
+});

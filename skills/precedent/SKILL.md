@@ -1,0 +1,46 @@
+---
+name: precedent
+description: Check planned code changes against the team's recorded architecture and product decisions (Precedent decision ledger in Jira/Confluence) before adopting, replacing or removing a technology, vendor, library or architectural approach, and record new decisions when the user makes one.
+---
+
+# Precedent: respect the team's decisions
+
+Precedent is an Atlassian Forge app that keeps the team's decision ledger: each decision (DEC-n) records the option chosen, the options rejected with the reason for each, a rationale, tags, a status and sometimes a review-by date. It is exposed to you as MCP tools from the `precedent` server.
+
+## When to call it
+
+Call `check-against-decisions` **before you write code** whenever the task would:
+
+- add a new dependency, framework, database, queue, cloud service, SaaS vendor or SDK;
+- replace or remove an existing one ("migrate X to Y", "drop X", "rewrite in Y");
+- change an architectural pattern (sync vs async calls, monolith vs services, REST vs GraphQL, auth provider, data residency, analytics tooling).
+
+Pass a one- or two-sentence plain-language description of what you are about to do as `text`, e.g. `"Replace the Kafka publisher in checkout with direct HTTP calls to the inventory service"`. If the work is tracked in Jira, pass `issueKey` instead.
+
+## How to act on the result
+
+- `conflict`: stop and tell the user. Quote the decision id, the rejected option and the original rejection reason from `rejectionReason`. Offer three paths: follow the decision, ask the decision owner, or propose superseding it. Do not silently work around it.
+- `possible`: mention it in one line and continue only if the user's intent clearly differs from what the decision covers.
+- `aligned`: proceed. Prefer the chosen option when there is a choice to make.
+- `reviewDue: true`: say the decision is past its review date; revisiting it may be the right move.
+
+Use `search-decisions` / `get-decision` when the user asks why something is the way it is ("why do we use Keycloak?").
+
+## Recording decisions
+
+When the user makes a decision during the session ("let's go with Postgres, not Mongo, because we need transactions"), offer to record it, then call `record-decision` with `chosen`, `rejected` (formatted `Option - reason; Option - reason`) and `rationale`. Only call it after the user confirms the wording.
+
+## Rules
+
+- Never invent decision ids, reasons or links. Use only what the tools return.
+- A decision is not a blocker; it is context. Make sure changes are made knowingly.
+
+## Setup
+
+An Atlassian admin enables external MCP access for Precedent (Atlassian Administration → Apps → Sites → Connected apps). Then:
+
+```
+claude mcp add --transport http precedent https://mcp.atlassian.com/forge/<app-id>
+```
+
+Run `/mcp` to complete the OAuth sign-in. Copy this folder to `~/.claude/skills/precedent/` (or your agent's skills directory) to load this skill.
