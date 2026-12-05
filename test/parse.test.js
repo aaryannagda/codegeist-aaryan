@@ -118,6 +118,14 @@ describe('ADF readers', () => {
     expect(out).toHaveLength(1);
     expect(out[0].kind).toBe('item');
     expect(out[0].chosen).toBe('Kafka');
+    expect(out[0].title).toBe('Use Kafka');
+  });
+
+  it('gives /decision items a short title', () => {
+    const page = doc(decision('p1', 'Use Playwright instead of Cypress for end-to-end tests because we need WebKit coverage for Safari'));
+    const [d] = extractDecisionsFromPage(page, { title: 'Frontend guild sync' });
+    expect(d.title).toBe('Use Playwright for end-to-end tests');
+    expect(d.rejected.map((r) => r.option)).toEqual(['Cypress']);
   });
 
   it('maps statuses', () => {

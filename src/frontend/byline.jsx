@@ -42,11 +42,13 @@ function App() {
         <Stack space="space.100">
           <Text weight="bold">Decisions recorded from this page</Text>
           {view.own.map((d) => (
-            <Inline space="space.100" alignBlock="center" key={d.id}>
-              <Text weight="bold">{d.id}</Text>
+            <Stack space="space.025" key={d.id}>
+              <Inline space="space.100" alignBlock="center">
+                <Text weight="bold">{d.id}</Text>
+                <StatusLozenge status={d.status} />
+              </Inline>
               <Text>{d.title}</Text>
-              <StatusLozenge status={d.status} />
-            </Inline>
+            </Stack>
           ))}
         </Stack>
       ) : (

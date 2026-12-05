@@ -201,7 +201,8 @@ resolver.define('acceptProposal', async (req) => {
   const proposal = await getDecision(req.payload?.id);
   if (!proposal?.proposedToSupersede) return updateDecision(req.payload?.id, { status: 'active' }, accountOf(req));
   const old = await getDecision(proposal.proposedToSupersede);
-  const accepted = await saveDecision({ ...proposal, status: 'active', supersedes: old?.id, proposedToSupersede: null });
+  const title = String(proposal.title || '').replace(/\s*\(proposed change to DEC-\d+\)\s*$/i, '');
+  const accepted = await saveDecision({ ...proposal, title, status: 'active', supersedes: old?.id, proposedToSupersede: null });
   if (old) await saveDecision({ ...old, status: 'superseded', supersededBy: accepted.id });
   return { ok: true, decision: decisionCard(accepted) };
 });

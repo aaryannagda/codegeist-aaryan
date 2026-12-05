@@ -169,8 +169,13 @@ describe('Precedent service flow', () => {
     expect(proposal.ok).toBe(true);
     expect(proposal.decision.status).toBe('proposed');
 
+    // the issue that proposed the change must not be flagged against its own proposal
+    const recheck = await call('getIssueView', { force: true }, { extension: { issue: { key: 'LOG-2' } } });
+    expect(recheck.check.findings.map((f) => f.decisionId)).not.toContain(proposal.decision.id);
+
     const accepted = await call('acceptProposal', { id: proposal.decision.id });
     expect(accepted.decision.status).toBe('active');
+    expect(accepted.decision.title).toBe('Use MongoDB');
     const detail = await call('getDecisionDetail', { id: decisionId });
     expect(detail.decision.status).toBe('superseded');
     expect(detail.successor.id).toBe(proposal.decision.id);

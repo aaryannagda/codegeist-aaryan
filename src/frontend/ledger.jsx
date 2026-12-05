@@ -478,7 +478,7 @@ function ConflictsTab({ data, reload, openDecision }) {
         <EmptyState header="No open conflicts" description="Nothing in the work Precedent has checked contradicts your active decisions. Try “Scan open issues”, or create an issue that adopts a rejected option." />
       )}
 
-      {chartData.length ? <BarChart data={chartData} xAccessor="decision" yAccessor="conflicts" title="Open conflicts by decision" /> : null}
+      {chartData.length >= 2 ? <BarChart data={chartData} xAccessor="decision" yAccessor="conflicts" title="Open conflicts by decision" /> : null}
 
       <Stack space="space.100">
         <Heading size="small">Recent activity</Heading>

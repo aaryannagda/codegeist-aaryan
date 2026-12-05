@@ -4,7 +4,7 @@
 //   2. ADR-style pages (Status / Context / Decision / Considered options headings, MADR or Nygard)
 //   3. Atlassian's "Decision documentation" template (properties table + options table + Outcome)
 
-import { parseDecisionSentence, cleanOption } from './parseDecision.js';
+import { parseDecisionSentence, cleanOption, titleFor } from './parseDecision.js';
 import { normalize } from './text.js';
 
 const BLOCK_TYPES = new Set([
@@ -257,7 +257,7 @@ export function extractDecisionsFromPage(doc, meta = {}) {
     results.push({
       kind: 'item',
       key: item.localId,
-      title: item.text.length > 90 ? `${item.text.slice(0, 87)}…` : item.text,
+      title: titleFor(parsed, item.text),
       chosen: parsed.chosen,
       rejected: parsed.rejected,
       rationale: parsed.rationale,

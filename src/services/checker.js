@@ -58,6 +58,8 @@ export async function checkIssue(key, opts = {}) {
 
   const res = checkText(text, index, {
     tags: [...(issue.labels || []), ...(issue.components || [])],
+    // a decision proposed from this issue must not be flagged against it
+    excludeDecisionIds: decisions.filter((d) => d.source?.issueKey === issue.key).map((d) => d.id),
     limit: MAX_FINDINGS,
     sensitivity: settings.sensitivity,
   });
