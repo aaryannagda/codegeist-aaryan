@@ -42,6 +42,7 @@ modules:
       description: Knows what your team already decided, and why. Checks proposals,
         issues and plans against the decision ledger and records new decisions.
       prompt: resource:agent-prompts;precedent.txt
+      icon: resource:precedent-icons;precedent.svg
       conversationStarters:
         - Does this issue contradict any of our decisions?
         - Why did we choose our current database?
@@ -311,6 +312,8 @@ resources:
     path: src/frontend/byline.jsx
   - key: agent-prompts
     path: prompts
+  - key: precedent-icons
+    path: assets/icons
 
 permissions:
   scopes:
