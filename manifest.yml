@@ -337,3 +337,11 @@ app:
       required: true
     confluence:
       required: false
+  rovo:
+    tag: ledger
+    description: Check work against the decisions your team already made, and record new ones
+    keywords:
+      - decisions
+      - adr
+      - architecture
+      - governance
