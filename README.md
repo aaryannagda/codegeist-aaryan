@@ -57,19 +57,19 @@ Examples from the test-suite (sample ledger):
 
 **[Install Precedent](https://developer.atlassian.com/console/install/8cde0cc4-a4da-4ac1-af11-042895152865?signature=AYABeFM5fVk0WagCSg2iMFMAr%2FYAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBJQO5921UMbFih8R36wPKbAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDGKZY1Ud5ruy2QAXkQIBEIA7kCqci9GgUUosiHyHljyunBecaK4mzFfYaizAAupFhK1fQ4W6gD7Dznt1ySwTEh%2FyvkFBOtGlCRKyvcAAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgHjZhyMj%2BGyw%2Fo6H0e7Pcb2AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM%2BjtxG1byz%2FCN6K3TAgEQgDvKTsSt230zBIMDozjJXGl2bK2nDHma0cNLcL%2Bbko3Ypb1p8rVxpCEY14EoOFwLqnLsgsAv8Up6ptUW8gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAYeNBpkkHiEncIHq3LTjtKsAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzw1GL5w1bAPvYSsQ8CARCAO3x0LsA4TDNeFGs%2B62Oc2Gidx9ARXEm40t5f4lem%2FDiDwKWByCrTZZZlWGil2abaoNDgpwCxadl3y%2B9cAgAAAAAMAAAQAAAAAAAAAAAAAAAAABlIgUfnq6sVdUr0f1%2FpdFD%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADIdXjUI0neFWMDF7z3WfdsytaHdJ5%2Btra3RkER0U6Q9kAnXRHHXvQoM9WyJ9Ch6jV9Fmn1Y3O8RMNO%2Ft6wPPbds3GQ%3D&product=jira&product=confluence)**: production build, for Jira + Confluence. [Privacy policy](PRIVACY.md).
 
-1. Open the installation link and install it into **both Jira and Confluence** on the same site (the app shares one decision ledger across both). You need to be a site admin; the Teamwork Graph read scopes are approved as part of the install.
+1. Open the installation link, click **Get app** and choose your site. **Tick the Confluence checkbox** under *Select any additional Atlassian apps*: it is unticked by default, and without it the Confluence parts (ADR import, byline, Confluence ledger page) are missing. You need to be a site admin of a site with both Jira and Confluence; the Teamwork Graph read scopes are approved as part of the install. The app shares one decision ledger across both products.
 2. In Jira, open **Apps → Decision Ledger** and click **Load sample decisions**, or click the same button in any issue's **Precedent** panel (nine decisions for a fictional logistics SaaS, including a superseded one, a proposed one and one past its review date).
 3. Create an issue: *"Migrate customer login to Firebase Auth"*. Within a few seconds the Precedent panel shows **1 conflict**, and Precedent comments on the issue with the original reason.
 4. In the panel, try **It's intentional** (adds a note, clears the conflict) or **Propose a change** (creates a proposed decision; accept it in the ledger and the old one becomes superseded).
 5. In the ledger, use **Try it** to paste any proposal, **Scan open issues** to check the backlog, and **Import from Confluence** after creating an ADR page or a page with a `/decision` item.
-6. Open Rovo chat and pick the **Precedent** agent: "Does this issue contradict any of our decisions?", "Why don't we use GraphQL for the partner API?", "Record a decision: use Terraform instead of Pulumi because the SRE team knows HCL".
+6. Open Rovo chat and pick the **Precedent** agent (Rovo has to be active on the site; on a brand-new organisation it may not be yet): "Does this issue contradict any of our decisions?", "Why don't we use GraphQL for the partner API?", "Record a decision: use Terraform instead of Pulumi because the SRE team knows HCL".
 7. MCP: enable external tools for the app in Atlassian Administration, then `claude mcp add --transport http precedent https://mcp.atlassian.com/forge/<app-id>` (the ledger's *Import & settings* tab shows the exact command). Drop [`skills/precedent/SKILL.md`](skills/precedent/SKILL.md) into your agent's skills folder.
 
 ## Develop
 
 ```bash
 npm install
-npm test            # 57 unit + integration tests (engine, ADF readers, full service flow with fakes)
+npm test            # 59 unit + integration tests (engine, ADF readers, full service flow with fakes)
 forge login
 forge register      # first time only: creates the app and writes app.id into manifest.yml
 forge deploy

@@ -5,3 +5,10 @@ coverage/
 *.log
 .DS_Store
 .check/
+
+# Working files for the Devpost submission: kept locally, not part of the app
+docs/devpost.md
+docs/demo-script.md
+docs/architecture.html
+docs/screenshots/*
+!docs/screenshots/03-issue-conflict.jpg

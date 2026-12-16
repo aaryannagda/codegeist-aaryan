@@ -61,12 +61,15 @@ function StatTile({ label, value, hint }) {
   );
 }
 
+// Activity entries store pages as "page:<id>"; show them as a page, with the title that follows.
+const targetLabel = (target) => (String(target || '').startsWith('page:') ? 'Confluence page' : target);
+
 function activityText(a) {
   switch (a.type) {
     case 'conflict-found':
-      return `${a.target} conflicts with ${(a.decisions || []).join(', ')}${a.title ? ` (“${a.title}”)` : ''}`;
+      return `${targetLabel(a.target)} conflicts with ${(a.decisions || []).join(', ')}${a.title ? ` (“${a.title}”)` : ''}`;
     case 'acknowledged':
-      return `${a.target}: conflict with ${a.decisionId} marked intentional${a.note ? ` (“${a.note}”)` : ''}`;
+      return `${targetLabel(a.target)}: conflict with ${a.decisionId} marked intentional${a.note ? ` (“${a.note}”)` : ''}`;
     case 'decision-created':
       return `${a.decisionId} recorded: ${a.title}${a.via && a.via !== 'manual' ? ` (via ${a.via})` : ''}`;
     case 'decision-imported':

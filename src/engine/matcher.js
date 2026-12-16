@@ -227,6 +227,12 @@ export function detectIntent(tokens, start, end) {
 // Option matching
 // ---------------------------------------------------------------------------
 
+// Vendor names are generic on their own ("Amazon SQS" should match "SQS"), but what is left after removing
+// them is only safe to match alone when it looks like a product name: "Google Analytics" must not match
+// every "analytics", nor "Microsoft Teams" every "teams".
+const VENDOR_WORDS = new Set(['google', 'amazon', 'microsoft', 'hashicorp', 'atlassian', 'red', 'hat', 'ibm', 'oracle', 'meta']);
+const looksLikeProductName = (raw) => /\d/.test(raw) || (raw.length >= 2 && raw === raw.toUpperCase()) || /[a-z][A-Z]/.test(raw);
+
 export function optionPattern(option, aliases = []) {
   const variants = [option, ...(aliases || [])]
     .filter(Boolean)
@@ -234,7 +240,10 @@ export function optionPattern(option, aliases = []) {
       const toks = tokenize(v).filter((t) => t !== BOUNDARY && !STOPWORDS.has(t));
       const stems = toks.map(stem);
       const distinctive = stems.filter((s, i) => !GENERIC.has(toks[i]));
-      return { stems, distinctive: distinctive.length ? distinctive : stems };
+      const rawWords = new Map(String(v).split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => [w.toLowerCase(), w]));
+      const partialOk =
+        !toks.some((t) => VENDOR_WORDS.has(t)) || toks.every((t) => GENERIC.has(t) || looksLikeProductName(rawWords.get(t) || t));
+      return { stems, distinctive: distinctive.length ? distinctive : stems, partialOk };
     })
     .filter((v) => v.stems.length);
   return { label: option, variants };
@@ -263,6 +272,7 @@ export function findOption(pattern, stems) {
         hits.push({ start: fullStart, end: fullStart + v.stems.length - 1, quality: 1 });
         continue;
       }
+      if (v.partialOk === false) continue;
       // all distinctive tokens nearby?
       let lo = i;
       let hi = i;

@@ -121,6 +121,20 @@ describe('checkText against the sample ledger', () => {
     expect(verdictFor('Remove Kafka consumer group for the retired analytics topic', 'DEC-3')).not.toBe('conflict');
   });
 
+  it('does not read a common word as a vendor product', () => {
+    // Atlassian's own "Explore Confluence Features" page: "analytics" alone is not Google Analytics
+    expect(verdictFor('Space analytics. Track user activity, product usage, and security. Watch how to use analytics and insights', 'DEC-4')).not.toBe('conflict');
+    expect(verdictFor('Add Google Analytics to the driver app', 'DEC-4')).toBe('conflict');
+  });
+
+  it('still matches a vendor product by its product name alone', () => {
+    const own = buildIndex([
+      { id: 'DEC-1', title: 'BullMQ for background jobs', chosen: 'BullMQ', rejected: [{ option: 'Amazon SQS', reason: 'Must run on-prem' }], tags: ['jobs'], status: 'active' },
+    ]);
+    const f = checkText('Move order export jobs to SQS', own, { now: NOW }).findings.find((x) => x.decisionId === 'DEC-1');
+    expect(f?.verdict).toBe('conflict');
+  });
+
   it('returns nothing for unrelated work', () => {
     expect(checkText('Fix typo in the README', index, { now: NOW }).findings).toHaveLength(0);
   });
