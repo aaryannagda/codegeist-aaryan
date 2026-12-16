@@ -1,4 +1,4 @@
-# Precedent: demo video shot list (target 4:15, hard limit 5:00)
+# Precedent: demo video shot list (target 4:30, hard limit 5:00)
 
 Judges score presentation on three things: the video shows the app working end to end, it makes clear the problem, the audience and why it matters, and it is easy to follow. So: one story, real clicks, no slides after the first 20 seconds.
 
@@ -27,7 +27,7 @@ Judges score presentation on three things: the video shows the app working end t
 
 | # | Time | Screen | Action | Voiceover (say it in your own words) |
 |---|---|---|---|---|
-| 1 | 0:00–0:20 | Title card: Precedent icon + "Your team already decided. Now the work knows." | none | "Every team makes the same decision twice. We pick Postgres over Mongo after an incident, or ban a tracking SDK after a security review, and six months later a ticket quietly undoes it. Nobody remembers why. And AI coding agents never knew in the first place." |
+| 1 | 0:00–0:25 | Title card: Precedent icon + "Your team already decided. Now the work knows." | none | "Every team makes the same decision twice. We pick Postgres over Mongo after an incident, or ban a tracking SDK after a security review, and six months later a ticket quietly undoes it. Nobody remembers why. And AI coding agents never knew in the first place. Precedent is for tech leads who write ADRs, engineers picking up tickets, and teams letting agents write code." |
 | 2 | 0:20–0:50 | **Ledger → Decisions tab** | Scroll the list; open **DEC-4** ("No third-party analytics SDKs") | "Precedent is a Forge app that keeps a decision ledger: what we chose, what we rejected, and why. Decisions come straight from Confluence ADRs, the Decision template, or a /decision in meeting notes." |
 | 3 | 0:50–1:10 | **ADR-014** page, then **Ledger → DEC-10** detail | Click the **Precedent** byline; then open DEC-10 and point at *Who to ask* | "I published this ADR, and Precedent imported it automatically: BullMQ chosen, SQS and Celery rejected, with the reasons. And from the Teamwork Graph it knows who to ask: the page's owners." |
 | 4 | 1:10–1:50 | **Pre-filled create form** | Click **Create**. Cut the wait. The issue opens with **Precedent's comment** | "Now the moment that matters. Someone proposes adding Mixpanel to the driver app. Before anyone reviews it, Precedent has checked it: this conflicts with DEC-4, rejected because it sends device IDs to a third party and failed two security reviews." |
@@ -36,9 +36,14 @@ Judges score presentation on three things: the video shows the app working end t
 | 7 | 2:50–3:10 | **PLAT-33510** (GraphQL) | Show the panel: **Conflict** + **Review due** | "And when a decision is past its review date, Precedent says so. Maybe it's time to revisit the decision rather than work around it." |
 | 8 | 3:10–3:35 | **Rovo** → Precedent agent | Ask: *"Why don't we use GraphQL for the partner API?"* | "In Rovo, the Precedent agent answers why-questions with the original reasons, records new decisions from a conversation, and lists open conflicts. Its actions are reusable by any Rovo agent." |
 | 9 | 3:35–4:05 | **Claude Code** terminal | Prompt: *"Add the Mixpanel SDK to the driver app. Check our team decisions with precedent first."* → tool call → it stops and cites DEC-4 | "And the same tools are exposed over MCP. A coding agent checks with Precedent before it writes code, and stops to ask instead of shipping the SDK your security review banned." |
-| 10 | 4:05–4:15 | **Ledger → Conflicts** tab, then closing card | Click **Scan open issues** | "One engine behind every surface, explainable and deterministic, running entirely on Atlassian. Precedent: your team already decided; now the work knows." |
+| 10 | 4:05–4:30 | **Ledger → Try it** tab, then **Conflicts** tab, then closing card | **Type** (don't click a sample): *"Rebuild the customer app in Flutter so we can share widgets with the web team"* → **Check** → conflict with DEC-6. Then **Conflicts** → **Scan open issues** | "And this isn't a scripted demo. Any sentence goes through the same engine: Flutter was ruled out because nobody knows Dart. One engine behind every surface, explainable and deterministic, running entirely on Atlassian. Precedent: your team already decided; now the work knows." |
 
-**If the MCP test hasn't worked by recording day,** replace shot 9 with the ledger's **Try it** tab. Paste "Add the Mixpanel SDK to the driver app", show the result, and say "this is the same check the MCP tools expose to coding agents". Don't claim the MCP bonus on Devpost unless shot 9 is real.
+**MCP works** (tested with Claude Code on 13 Dec), so shot 9 is real. If it fails on the day, run `claude` again and re-authenticate with `/mcp`.
+
+**Other sentences that work live** if you want to vary shot 10 (all checked against the development ledger):
+- *"Replace Unleash with LaunchDarkly before the spring launch"* → conflict with DEC-7
+- *"Switch our feature flags from Unleash to LaunchDarkly"* → conflict with DEC-7
+- *"Swap Unleash for LaunchDarkly before the spring launch"* → conflict with DEC-7 (after the 16 Dec deploy)
 
 ---
 
@@ -49,10 +54,11 @@ Judges score presentation on three things: the video shows the app working end t
 - Paste the link into `docs/devpost.md` and the Devpost form.
 
 ## Gallery images for Devpost
-`docs/screenshots/`, in this order:
+`docs/screenshots/` and `docs/architecture.png`, in this order:
 1. `03-issue-conflict.jpg`: the hero shot (warning comment and conflict panel)
-2. `05-rovo-agent.jpg`: the Rovo agent explaining DEC-5
-3. `02-ledger-decisions.jpg`: the Decision Ledger
-4. `04-confluence-byline.jpg`: auto-import from meeting notes
-5. `06-decision-history.jpg`: supersession and history
-6. `01-ledger-conflicts.jpg`: open conflicts and activity
+2. `../architecture.png`: how it works (sources → ledger and engine → every surface)
+3. `05-rovo-agent.jpg`: the Rovo agent explaining DEC-5
+4. `02-ledger-decisions.jpg`: the Decision Ledger
+5. `04-confluence-byline.jpg`: auto-import from meeting notes
+6. `06-decision-history.jpg`: supersession and history
+7. `01-ledger-conflicts.jpg`: open conflicts and activity

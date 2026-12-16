@@ -76,6 +76,9 @@ const REMOVE_VERBS = new Set([
 
 const REPLACE_VERBS = new Set(['replace', 'replacing', 'replaced', 'swap', 'swapping', 'swapped', 'substitute']);
 
+// "swap Unleash for LaunchDarkly", "trade X for Y": the option after "for" is the one being adopted.
+const SWAP_VERBS = new Set(['swap', 'swapping', 'swapped', 'trade', 'trading', 'traded', 'exchange', 'exchanging']);
+
 const PREFERENCE_VERBS = new Set([
   'prefer', 'prefers', 'preferred', 'preferring', 'chose', 'choose', 'chosen', 'picked', 'pick', 'selected', 'select',
   'favor', 'favour', 'favored', 'favoured', 'recommend', 'recommended', 'prioritize', 'prioritise',
@@ -186,6 +189,10 @@ export function detectIntent(tokens, start, end) {
       if (t === 'on' && ['built', 'build', 'building', 'based', 'rely', 'relying', 'depend', 'depending'].includes(tokens[k - 1]))
         return { intent: 'adopt', cue: `${tokens[k - 1]} on` };
       continue;
+    }
+    if (t === 'for') {
+      const v = verbWithin(tokens, k, SWAP_VERBS, 6);
+      if (v >= 0) return { intent: 'adopt', cue: `${tokens[v]} … for` };
     }
     if (t === 'with') {
       const v = verbWithin(tokens, k, REPLACE_VERBS, 6);

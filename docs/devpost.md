@@ -47,6 +47,36 @@ Decisions are not laws. On a conflict you can **follow the decision**, **mark th
 
 A **Decision Ledger** page in Jira and Confluence brings it together: open conflicts, every decision and its history, a "Try it" box for pasting any proposal, a backlog scan, settings, and one-click sample data so you can try it on an empty site in a minute.
 
+## Who it's for
+
+Any software team that writes its decisions down, and then has to live with them.
+
+- **Tech leads and architects** who write ADRs and want them to matter after the meeting ends. Precedent turns the ADR they already wrote into a check that runs on every new issue.
+- **Engineers picking up a ticket.** They learn that "evaluate MongoDB" was settled by an incident before they spend a sprint on it, not in code review.
+- **New joiners** asking "why is it like this?". The answer, the rejected options and the person to ask are one question to Rovo away.
+- **Security, platform and compliance teams** whose bans have to hold: no third-party analytics SDKs, no unsupported databases. Precedent surfaces the reason on the ticket, so people can follow it, record an exception, or challenge it in the open.
+- **Teams using AI coding agents.** An agent has no memory of last year's architecture review. Over MCP, it checks the plan before it writes the code.
+
+**Why now:** teams already record decisions in Confluence: Atlassian ships a Decision template and `/decision` items. At the same time, more code is written by agents that have never read those pages. Rovo and `rovo:mcp` make it possible to put the same ledger in front of people and agents.
+
+## How it's different
+
+Recording decisions is a solved problem. Getting new work to respect them is not.
+
+| | Records decisions | Checks new work automatically | Says why, with the original reason | Where |
+|---|---|---|---|---|
+| Confluence Decision template and `/decision` items | Yes | No | On the page, if you find it | Confluence |
+| Typical decision-log apps | Yes | No | In the log | Jira or Confluence |
+| Asking Rovo or searching | No | Only if someone thinks to ask | Depends on what the search finds | Wherever you ask |
+| **Precedent** | **Yes, imported from the pages you already have** | **Yes, every issue and page event** | **Yes, every finding names the option, the cue and the reason** | **Jira, Confluence, Rovo and coding agents** |
+
+Three choices set it apart:
+1. **It enforces where the work starts.** The check runs on the issue, before the sprint, instead of in a review after the code is written.
+2. **It gives AI coding agents an institutional memory.** The same ledger answers Claude Code or Cursor over MCP, so an agent sees the security decision before it adds the banned SDK.
+3. **A deterministic engine with language models on top.** Every event is checked without an LLM call, so the result is fast, free, repeatable and explainable. Rovo and MCP clients reason on top of those findings instead of guessing.
+
+And decisions keep a lifecycle (record, check, intentional exception, propose, supersede, review-by), so the ledger stays true over time instead of becoming one more stale page.
+
 ## How I built it
 
 Precedent is a single Forge app with Jira required and Confluence optional, so both products share one installation and one ledger. It runs entirely on Atlassian infrastructure: no servers of its own, no network calls outside Atlassian, and it is eligible for **Runs on Atlassian**.
@@ -66,7 +96,18 @@ Every finding carries the option, the cue, the original reason and an evidence s
 
 **Decision import** reads Atlassian Document Format directly. It recognises MADR and Nygard ADR headings, the Decision template's property and options tables, and inline decision items. A small sentence parser turns "Use Kafka instead of RabbitMQ because analytics needs replay" into chosen, rejected and rationale.
 
-**Tests:** 53 unit and integration tests. They cover the engine and parsers, plus the full service flow against in-memory fakes of Forge storage and the Jira/Confluence APIs: event → comment → panel → exception → proposal → acceptance.
+**Tests:** 57 unit and integration tests. They cover the engine and parsers, plus the full service flow against in-memory fakes of Forge storage and the Jira/Confluence APIs: event → comment → panel → exception → proposal → acceptance.
+
+**Verified on a live site,** not only in tests:
+- A backlog scan of the site's 30 existing issues produced no false conflicts.
+- New issues about GraphQL and Amazon SQS each got exactly one comment, quoting the right decision.
+- An ADR page published in Confluence was imported automatically, and a `/decision` item in a meeting-notes page became a ledger entry.
+- A proposal made from a Jira issue was accepted in the ledger and superseded the old decision.
+- The Rovo agent and Claude Code (over MCP) both answered from the ledger: an Amazon SQS plan and a Mixpanel plan came back as conflicts, with the original reasons.
+- Opened from inside a Jira issue, the Rovo agent checked that issue with nothing pasted, and reported its conflict and the decision's overdue review.
+- The Decision Ledger page works the same in Confluence, over the same shared ledger.
+
+The architecture diagram is in the gallery.
 
 ## Challenges I ran into
 
@@ -110,7 +151,7 @@ All data stays in Forge hosted storage.
 ## Testing instructions for judges
 
 1. Use the install link to install into **both Jira and Confluence** on the same site. You need to be a site admin.
-2. In Jira, open **Apps → Decision Ledger** and click **Load sample decisions**. This adds nine decisions for a fictional logistics SaaS, including a superseded one, a proposed one and one past its review date.
+2. In Jira, open **Apps → Decision Ledger** and click **Load sample decisions** (the button is also in any issue's **Precedent** panel while the ledger is empty). This adds nine decisions for a fictional logistics SaaS, including a superseded one, a proposed one and one past its review date.
 3. Create an issue: *"Migrate customer login to Firebase Auth"*. Within a few seconds Precedent comments with the original reason, and the issue's **Apps → Precedent** panel shows **1 conflict**.
 4. In the panel, try **It's intentional** or **Propose a change**. Accept the proposal in the ledger's **Decisions** tab and the old decision becomes *Superseded*.
 5. In Confluence, publish a page with headings **Status / Considered options / Decision**, or add a `/decision` item to any page. It appears in the ledger automatically; open the page's **Precedent** byline to see it.

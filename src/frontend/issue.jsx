@@ -19,7 +19,7 @@ import ForgeReconciler, {
   TextArea,
   Textfield,
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import { invoke, router } from '@forge/bridge';
 import { FindingCard, SmallButton, timeAgo } from './shared.jsx';
 
 function IntentionalForm({ onSave, onCancel, busy }) {
@@ -117,15 +117,41 @@ function App() {
     load();
   }, []);
 
+  const openLedger = async () => {
+    const path = view?.ledgerPaths?.jira;
+    try {
+      if (path) await router.navigate(path);
+      else await router.navigate({ target: 'module', moduleKey: 'precedent-ledger' });
+    } catch (e) {
+      setError(`Could not open the Decision Ledger: ${e.message || e}. Open it from Apps → Decision Ledger.`);
+    }
+  };
+
+  const loadSamples = async () => {
+    setBusy(true);
+    const res = await invoke('loadSamples');
+    await load(true);
+    setBusy(false);
+    setNotice(`Loaded ${res?.created ?? 'the'} sample decisions and checked this issue against them.`);
+  };
+
   if (error) return <SectionMessage appearance="error" title="Precedent could not check this issue"><Text>{error}</Text></SectionMessage>;
   if (!view) return <Spinner label="Checking against decisions" />;
 
   if (view.empty) {
     return (
       <SectionMessage appearance="information" title="No decisions recorded yet">
-        <Text>
-          Precedent checks issues against your team's decision ledger. Open Apps → Decision Ledger to import ADRs from Confluence or load the sample decisions.
-        </Text>
+        <Stack space="space.150">
+          <Text>
+            Precedent checks this issue against the decisions your team already made. Load the sample decisions to try it now, or open the Decision Ledger to import ADRs and decision pages from Confluence.
+          </Text>
+          <Inline space="space.100">
+            <SmallButton appearance="primary" isDisabled={busy} onClick={loadSamples}>
+              {busy ? 'Loading…' : 'Load sample decisions'}
+            </SmallButton>
+            <SmallButton onClick={openLedger}>Open Decision Ledger</SmallButton>
+          </Inline>
+        </Stack>
       </SectionMessage>
     );
   }
@@ -161,7 +187,12 @@ function App() {
     <Stack space="space.200">
       {notice ? (
         <SectionMessage appearance="success">
-          <Text>{notice}</Text>
+          <Stack space="space.100">
+            <Text>{notice}</Text>
+            <Inline>
+              <SmallButton onClick={openLedger}>Open Decision Ledger</SmallButton>
+            </Inline>
+          </Stack>
         </SectionMessage>
       ) : null}
 
@@ -241,9 +272,14 @@ function App() {
           <Text size="small" color="color.text.subtlest">
             Checked {timeAgo(check.checkedAt)} against {view.ledgerSize} decisions
           </Text>
-          <SmallButton appearance="subtle" isDisabled={busy} onClick={recheck}>
-            Re-check
-          </SmallButton>
+          <Inline space="space.050">
+            <SmallButton appearance="subtle" onClick={openLedger}>
+              Ledger
+            </SmallButton>
+            <SmallButton appearance="subtle" isDisabled={busy} onClick={recheck}>
+              Re-check
+            </SmallButton>
+          </Inline>
         </Inline>
       </Box>
 
@@ -255,7 +291,7 @@ function App() {
             onClose={() => setProposeFor(null)}
             onDone={async (d) => {
               setProposeFor(null);
-              setNotice(`${d.id} proposed. It is waiting for review in the Decision Ledger.`);
+              setNotice(`${d.id} proposed. It is waiting for review in the Decision Ledger, and this issue is marked as an intentional exception meanwhile.`);
               await load();
             }}
           />

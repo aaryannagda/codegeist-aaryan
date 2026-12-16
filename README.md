@@ -2,6 +2,8 @@
 
 **Your team already decided. Precedent makes sure the work knows.**
 
+![A Jira issue flagged by Precedent: the comment and panel quote the decision it contradicts and the original reason](docs/screenshots/03-issue-conflict.jpg)
+
 Teams make decisions: "self-host Keycloak because 40% of enterprise customers run on-prem", "no third-party analytics SDKs in the mobile app", "PostgreSQL, not MongoDB, because INC-118 lost writes". Six months later someone opens a ticket to migrate login to Firebase Auth, and nobody remembers why that was ruled out. AI coding agents make it worse: they will happily add the SDK your security review banned, because they have never seen the decision.
 
 Precedent is an Atlassian Forge app that turns decisions into a living ledger and checks work against it **where the work happens**:
@@ -16,20 +18,17 @@ Precedent is an Atlassian Forge app that turns decisions into a living ledger an
 
 Decisions are not blockers. Precedent makes sure a change is made knowingly: follow the decision, mark the work as an intentional exception (with a note), or propose superseding the decision, which goes through the ledger as a *proposed* decision until someone accepts it.
 
+## Who it's for
+
+- **Tech leads and architects** who write ADRs and want them to matter after the meeting.
+- **Engineers picking up a ticket**, who learn the history before the sprint, not in code review.
+- **New joiners** asking "why is it like this?"
+- **Security, platform and compliance teams** whose bans need to hold, with exceptions recorded in the open.
+- **Teams using AI coding agents**, which have no memory of past decisions until Precedent gives them one over MCP.
+
 ## How it works
 
-```
-Confluence pages ──► ADF readers ──► Decision ledger (Forge KVS) ◄── Rovo / MCP record-decision
-  ADRs, Decision template,           DEC-n: chosen, rejected+reason,
-  /decision items                    rationale, tags, status, review-by
-                                              │
-Jira issue events ──► Matcher ◄──────────────┘
-Confluence page events   │  aliases (postgres→postgresql, k8s→kubernetes…), option matching,
-Rovo / MCP calls         │  intent detection ("migrate … to", "instead of", "remove", "set up"),
-                         │  topic relevance (TF-IDF cosine + coverage + labels/components)
-                         ▼
-             conflict / possible / aligned / related  + explanation + evidence snippet
-```
+![How Precedent works: decisions come in from Confluence, Jira and agents; a Forge app keeps the ledger and runs the matching engine; findings show up in Jira, Confluence, the Decision Ledger, Rovo and coding agents](docs/architecture.png)
 
 The matcher is deterministic and explainable: every finding names the option, the cue word that set the intent, the original rejection reason and a snippet of the text. It runs on every event with no LLM call, so it is fast, free and never hallucinates a conflict. Language models (Rovo, the MCP client) reason on top of these findings.
 
@@ -59,7 +58,7 @@ Examples from the test-suite (sample ledger):
 **[Install Precedent](https://developer.atlassian.com/console/install/8cde0cc4-a4da-4ac1-af11-042895152865?signature=AYABeFM5fVk0WagCSg2iMFMAr%2FYAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBJQO5921UMbFih8R36wPKbAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDGKZY1Ud5ruy2QAXkQIBEIA7kCqci9GgUUosiHyHljyunBecaK4mzFfYaizAAupFhK1fQ4W6gD7Dznt1ySwTEh%2FyvkFBOtGlCRKyvcAAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgHjZhyMj%2BGyw%2Fo6H0e7Pcb2AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM%2BjtxG1byz%2FCN6K3TAgEQgDvKTsSt230zBIMDozjJXGl2bK2nDHma0cNLcL%2Bbko3Ypb1p8rVxpCEY14EoOFwLqnLsgsAv8Up6ptUW8gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAYeNBpkkHiEncIHq3LTjtKsAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzw1GL5w1bAPvYSsQ8CARCAO3x0LsA4TDNeFGs%2B62Oc2Gidx9ARXEm40t5f4lem%2FDiDwKWByCrTZZZlWGil2abaoNDgpwCxadl3y%2B9cAgAAAAAMAAAQAAAAAAAAAAAAAAAAABlIgUfnq6sVdUr0f1%2FpdFD%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADIdXjUI0neFWMDF7z3WfdsytaHdJ5%2Btra3RkER0U6Q9kAnXRHHXvQoM9WyJ9Ch6jV9Fmn1Y3O8RMNO%2Ft6wPPbds3GQ%3D&product=jira&product=confluence)**: production build, for Jira + Confluence. [Privacy policy](PRIVACY.md).
 
 1. Open the installation link and install it into **both Jira and Confluence** on the same site (the app shares one decision ledger across both). You need to be a site admin; the Teamwork Graph read scopes are approved as part of the install.
-2. In Jira, open **Apps → Decision Ledger** and click **Load sample decisions** (nine decisions for a fictional logistics SaaS, including a superseded one, a proposed one and one past its review date).
+2. In Jira, open **Apps → Decision Ledger** and click **Load sample decisions**, or click the same button in any issue's **Precedent** panel (nine decisions for a fictional logistics SaaS, including a superseded one, a proposed one and one past its review date).
 3. Create an issue: *"Migrate customer login to Firebase Auth"*. Within a few seconds the Precedent panel shows **1 conflict**, and Precedent comments on the issue with the original reason.
 4. In the panel, try **It's intentional** (adds a note, clears the conflict) or **Propose a change** (creates a proposed decision; accept it in the ledger and the old one becomes superseded).
 5. In the ledger, use **Try it** to paste any proposal, **Scan open issues** to check the backlog, and **Import from Confluence** after creating an ADR page or a page with a `/decision` item.
@@ -70,7 +69,7 @@ Examples from the test-suite (sample ledger):
 
 ```bash
 npm install
-npm test            # 52 unit + integration tests (engine, ADF readers, full service flow with fakes)
+npm test            # 57 unit + integration tests (engine, ADF readers, full service flow with fakes)
 forge login
 forge register      # first time only: creates the app and writes app.id into manifest.yml
 forge deploy

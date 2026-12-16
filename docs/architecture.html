@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<!-- Source of docs/architecture.png. Render: msedge --headless=new --screenshot=architecture.png --window-size=1500,1000 architecture.html -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How Precedent works</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1500px; height: 1000px; background: #F6F7FB; font-family: "Segoe UI", system-ui, sans-serif; color: #172B4D; position: relative; overflow: hidden; }
+  .abs { position: absolute; }
+  h1 { font-size: 38px; font-weight: 700; letter-spacing: -0.5px; }
+  .sub { font-size: 19px; color: #505F79; margin-top: 4px; }
+  .colhead { font-size: 15px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: #505F79; display: flex; align-items: center; gap: 10px; }
+  .num { width: 26px; height: 26px; border-radius: 13px; background: #4F46E5; color: #fff; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; letter-spacing: 0; }
+  .card { background: #fff; border: 1px solid #DCDFE8; border-radius: 12px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(9,30,66,.06); }
+  .card .t { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .card .d { font-size: 14.5px; color: #44546F; margin-top: 4px; line-height: 1.35; }
+  .tag { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; padding: 2px 7px; border-radius: 4px; }
+  .jira { background: #E9F2FF; color: #0C66E4; }
+  .conf { background: #E9F2FF; color: #1D7AFC; }
+  .rovo { background: #F3F0FF; color: #6E5DC6; }
+  .mcp { background: #DCFFF1; color: #216E4E; }
+  .twg { background: #FFF7D6; color: #7F5F01; }
+  .forge { border-radius: 18px; background: linear-gradient(135deg, #4F46E5, #0E9F9A); padding: 3px; }
+  .forge-inner { background: #FBFBFF; border-radius: 15px; width: 100%; height: 100%; position: relative; }
+  .ftitle { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+  .ftitle small { font-size: 14px; font-weight: 600; color: #505F79; }
+  .icard { background: #fff; border: 1px solid #DCDFE8; border-radius: 10px; padding: 11px 14px; }
+  .icard .t { font-size: 16.5px; font-weight: 700; }
+  .icard .d { font-size: 14px; color: #44546F; margin-top: 3px; line-height: 1.35; }
+  .ledger { border: 2px solid #4F46E5; background: #F4F3FF; }
+  .verdicts { display: flex; gap: 6px; margin-top: 7px; }
+  .v { font-size: 11.5px; font-weight: 700; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }
+  .v1 { background: #FFECEB; color: #AE2E24; } .v2 { background: #FFF7D6; color: #7F5F01; } .v3 { background: #DCFFF1; color: #216E4E; } .v4 { background: #F1F2F4; color: #44546F; }
+  .foot { display: flex; gap: 16px; }
+  .pill { background: #fff; border: 1px solid #DCDFE8; border-radius: 22px; padding: 10px 18px; font-size: 15px; color: #172B4D; display: flex; align-items: center; gap: 9px; }
+  .dot { width: 10px; height: 10px; border-radius: 5px; background: #0E9F9A; }
+  .lbl { font-size: 13px; font-weight: 700; color: #4F46E5; background: #F6F7FB; padding: 0 6px; text-transform: uppercase; letter-spacing: .8px; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="abs" style="left:50px; top:36px; display:flex; align-items:center; gap:18px;">
+  <svg width="64" height="64" viewBox="0 0 256 256"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4F46E5"/><stop offset="1" stop-color="#0E9F9A"/></linearGradient></defs><rect width="256" height="256" rx="56" fill="url(#bg)"/><path d="M60 78a8 8 0 0 1 8-8h40v128l-24-18-24 18z" fill="#fff" opacity=".28"/><path d="M148 78h40a8 8 0 0 1 8 8v112l-24-18-24 18z" fill="#fff" opacity=".28"/><path d="M90 60a10 10 0 0 1 10-10h56a10 10 0 0 1 10 10v152l-38-28-38 28z" fill="#fff"/><path d="M108 112l15 15 27-30" fill="none" stroke="#3F3BC9" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <div>
+    <h1>How Precedent works</h1>
+    <div class="sub">One decision ledger, checked automatically wherever the work happens. Everything runs on Forge.</div>
+  </div>
+</div>
+
+<!-- Arrows and buses -->
+<svg class="abs" style="left:0; top:0; z-index:5;" width="1500" height="1000">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#4F46E5"/></marker>
+    <marker id="ah2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8590A2"/></marker>
+  </defs>
+  <g stroke="#4F46E5" stroke-width="2.5" fill="none">
+    <!-- left: cards to bus -->
+    <path d="M430 284 H478"/><path d="M430 416 H478"/><path d="M430 548 H478"/><path d="M430 680 H478"/>
+    <path d="M478 284 V680"/>
+    <path d="M478 485 H528" marker-end="url(#ah)"/>
+    <!-- right: bus to cards -->
+    <path d="M972 622 H1022"/>
+    <path d="M1022 282 V802"/>
+    <path d="M1022 282 H1068" marker-end="url(#ah)"/><path d="M1022 412 H1068" marker-end="url(#ah)"/><path d="M1022 542 H1068" marker-end="url(#ah)"/><path d="M1022 672 H1068" marker-end="url(#ah)"/><path d="M1022 802 H1068" marker-end="url(#ah)"/>
+  </g>
+  <!-- inside Forge: readers -> ledger -> matcher -->
+  <g stroke="#8590A2" stroke-width="2" fill="none">
+    <path d="M750 401 V420" marker-end="url(#ah2)"/>
+    <path d="M750 545 V564" marker-end="url(#ah2)"/>
+    <path d="M750 701 V720" marker-end="url(#ah2)"/>
+  </g>
+</svg>
+<div class="abs lbl" style="left:446px; top:402px; transform: rotate(-90deg); transform-origin: left top; z-index:6;">decisions</div>
+<div class="abs lbl" style="left:990px; top:792px; transform: rotate(-90deg); transform-origin: left top; z-index:6;">findings</div>
+
+<!-- Left column: sources -->
+<div class="abs colhead" style="left:50px; top:178px;"><span class="num">1</span>Decisions come in</div>
+<div class="abs card" style="left:50px; top:230px; width:380px; height:108px;">
+  <div class="t"><span class="tag conf">Confluence</span>ADR pages</div>
+  <div class="d">MADR and Nygard ADRs, and Atlassian's Decision template. Imported automatically on publish and edit.</div>
+</div>
+<div class="abs card" style="left:50px; top:362px; width:380px; height:108px;">
+  <div class="t"><span class="tag conf">Confluence</span>/decision items</div>
+  <div class="d">Decisions typed into meeting notes and design docs, linked back to their page.</div>
+</div>
+<div class="abs card" style="left:50px; top:494px; width:380px; height:108px;">
+  <div class="t"><span class="tag jira">Jira</span>Proposals</div>
+  <div class="d">"Propose a change" from a conflicting issue. Once accepted, it supersedes the old decision.</div>
+</div>
+<div class="abs card" style="left:50px; top:626px; width:380px; height:108px;">
+  <div class="t"><span class="tag rovo">Rovo</span><span class="tag mcp">MCP</span>Agents</div>
+  <div class="d">The Rovo agent or a coding agent records a decision after the person confirms it.</div>
+</div>
+
+<div class="abs" style="left:50px; top:756px; width:380px; font-size:14px; color:#505F79; line-height:1.45;">
+  <b style="color:#172B4D">Lifecycle:</b> recorded → checked → intentional exception or proposal → superseded, with the history kept.
+</div>
+
+<!-- Center: Forge app -->
+<div class="abs forge" style="left:530px; top:172px; width:442px; height:680px;">
+  <div class="forge-inner">
+    <div class="abs ftitle" style="left:22px; top:16px;">Precedent <small>Forge app · Atlassian-hosted</small></div>
+    <div class="abs icard" style="left:22px; top:60px; width:394px; height:58px;">
+      <div class="d" style="margin-top:0"><b style="color:#172B4D">Triggers:</b> issue created / updated, page created / updated, daily sync</div>
+    </div>
+    <div class="abs icard" style="left:22px; top:132px; width:394px; height:94px;">
+      <div class="t">Page readers</div>
+      <div class="d">Parse Confluence page content (ADF): ADR headings, Decision tables and /decision items</div>
+    </div>
+    <div class="abs icard ledger" style="left:22px; top:250px; width:394px; height:120px;">
+      <div class="t">Decision ledger <span style="font-weight:600; color:#505F79; font-size:14px">· Forge storage</span></div>
+      <div class="d">DEC-n: what was chosen, what was rejected and why, rationale, tags, status, review date and what it superseded. Shared by Jira and Confluence.</div>
+    </div>
+    <div class="abs icard" style="left:22px; top:394px; width:394px; height:134px;">
+      <div class="t">Matching engine <span style="font-weight:600; color:#505F79; font-size:14px">· deterministic</span></div>
+      <div class="d">Aliases, option matching, intent cues ("migrate to", "instead of", "remove"), and topic relevance. Every finding names its evidence.</div>
+      <div class="verdicts"><span class="v v1">conflict</span><span class="v v2">possible</span><span class="v v3">aligned</span><span class="v v4">related</span></div>
+    </div>
+    <div class="abs icard" style="left:22px; top:552px; width:394px; height:104px;">
+      <div class="t"><span class="tag twg">Teamwork Graph</span></div>
+      <div class="d" style="margin-top:6px">Adds who to ask (owners and contributors of the source page) and pull requests already linked to a conflicting issue.</div>
+    </div>
+  </div>
+</div>
+
+<!-- Right column: surfaces -->
+<div class="abs colhead" style="left:1070px; top:178px;"><span class="num">2</span>Work is checked where it happens</div>
+<div class="abs card" style="left:1070px; top:230px; width:380px; height:104px;">
+  <div class="t"><span class="tag jira">Jira</span>Every issue</div>
+  <div class="d">Issue panel, status lozenge, and one comment that quotes the original reason.</div>
+</div>
+<div class="abs card" style="left:1070px; top:360px; width:380px; height:104px;">
+  <div class="t"><span class="tag conf">Confluence</span>Design docs</div>
+  <div class="d">Byline check on RFCs and plans before they are approved.</div>
+</div>
+<div class="abs card" style="left:1070px; top:490px; width:380px; height:104px;">
+  <div class="t">Decision Ledger</div>
+  <div class="d">Jira and Confluence pages: open conflicts, history, exceptions, try-it.</div>
+</div>
+<div class="abs card" style="left:1070px; top:620px; width:380px; height:104px;">
+  <div class="t"><span class="tag rovo">Rovo</span>Precedent agent</div>
+  <div class="d">Answers "why did we…?", checks plans, records and supersedes decisions.</div>
+</div>
+<div class="abs card" style="left:1070px; top:750px; width:380px; height:104px;">
+  <div class="t"><span class="tag mcp">MCP</span>Coding agents</div>
+  <div class="d">Claude Code, Cursor and other MCP clients check before they write code.</div>
+</div>
+
+<!-- Footer -->
+<div class="abs foot" style="left:50px; width:1400px; top:892px; justify-content:center;">
+  <div class="pill"><span class="dot"></span>Data stays in Atlassian: Forge storage, no external calls</div>
+  <div class="pill"><span class="dot"></span>No LLM call per event: fast, free, explainable</div>
+  <div class="pill"><span class="dot"></span>Decisions guide, they don't block: exception or proposal</div>
+</div>
+
+</body>
+</html>

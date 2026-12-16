@@ -22,6 +22,19 @@ function appUuid() {
   }
 }
 
+/** Relative URLs of the Decision Ledger pages, used as a fallback when module navigation is not available. */
+function ledgerPaths() {
+  try {
+    const ctx = getAppContext?.();
+    const appId = ctx?.appAri?.appId || appUuid();
+    const envId = ctx?.environmentAri?.environmentId || String(ctx?.environmentAri?.toString?.() || '').split('/').pop();
+    if (!appId || !envId) return null;
+    return { jira: `/jira/apps/${appId}/${envId}`, confluence: `/wiki/apps/${appId}/${envId}/decision-ledger` };
+  } catch {
+    return null;
+  }
+}
+
 const accountOf = (req) => req.context?.accountId || null;
 const cloudOf = (req) => req.context?.cloudId || null;
 
@@ -66,14 +79,14 @@ resolver.define('getIssueView', async (req) => {
   const key = req.payload?.issueKey || req.context?.extension?.issue?.key;
   if (!key) return { error: 'No issue in context' };
   const decisions = await listDecisions();
-  if (!decisions.length) return { empty: true, issueKey: key };
+  if (!decisions.length) return { empty: true, issueKey: key, ledgerPaths: ledgerPaths() };
   // checkIssue returns the stored result when neither the issue nor the ledger changed
   const check = await checkIssue(key, { force: Boolean(req.payload?.force), actor: accountOf(req) });
   const findings = await enrichFindings(check.findings);
   const conflicting = openConflicts(check);
   const prs = conflicting.length ? await linkedPullRequests(cloudOf(req), check.issueId) : { items: [] };
   const people = conflicting.length ? await peopleFor(req, findings.filter((f) => conflicting.some((c) => c.decisionId === f.decisionId)).map((f) => f.decision)) : {};
-  return { issueKey: key, check: { ...check, findings }, prs, people, ledgerSize: decisions.length };
+  return { issueKey: key, check: { ...check, findings }, prs, people, ledgerSize: decisions.length, ledgerPaths: ledgerPaths() };
 });
 
 resolver.define('recheckIssue', async (req) => {

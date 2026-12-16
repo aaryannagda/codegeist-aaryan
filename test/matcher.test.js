@@ -31,6 +31,9 @@ describe('intent detection', () => {
     ['migrate off kafka next quarter', 'kafka', 'remove'],
     ['replace keycloak with okta', 'keycloak', 'remove'],
     ['replace keycloak with okta', 'okta', 'adopt'],
+    ['swap unleash for launchdarkly before the launch', 'launchdarkly', 'adopt'],
+    ['trade the custom flags for launchdarkly', 'launchdarkly', 'adopt'],
+    ['budget for launchdarkly next year', 'launchdarkly', 'mention'],
     ['we no longer use keycloak', 'keycloak', 'avoid'],
     ['prefer keycloak over firebase', 'firebase', 'avoid'],
     ['expose tracking over graphql', 'graphql', 'adopt'],
@@ -54,6 +57,10 @@ describe('checkText against the sample ledger', () => {
 
   it('flags evaluating a rejected database', () => {
     expect(verdictFor('Spike: evaluate MongoDB for the new returns service', 'DEC-2')).toBe('conflict');
+  });
+
+  it('flags swapping the chosen option for a rejected one', () => {
+    expect(verdictFor('Swap Unleash for LaunchDarkly before the spring launch', 'DEC-7')).toBe('conflict');
   });
 
   it('flags removing the chosen option', () => {
