@@ -49,7 +49,7 @@ Examples from the test-suite (sample ledger):
 - `confluence:contentBylineItem` and `confluence:globalPage`
 - `rovo:agent` *Precedent*, with 7 `action` modules (search, get, check, record, supersede, list conflicts, import page)
 - `rovo:mcp` exposing 5 of those actions as MCP tools
-- `trigger` on `avi:jira:created/updated:issue` and `avi:confluence:created/updated:page` (with `ignoreSelf`), plus a daily `scheduledTrigger` safety net
+- `trigger` on `avi:jira:created/updated:issue` (with `ignoreSelf`) and `avi:confluence:created/updated:page` (the app skips its own edits in code), plus a daily `scheduledTrigger` safety net
 - Teamwork Graph curated queries: `jiraWorkItemLinkedExternalPullRequests`, `confluencePageOwners`, `confluencePageContributors`
 - Cross-product app: Jira required, Confluence optional, one shared ledger
 
@@ -58,26 +58,86 @@ Examples from the test-suite (sample ledger):
 **[Install Precedent](https://developer.atlassian.com/console/install/8cde0cc4-a4da-4ac1-af11-042895152865?signature=AYABeFM5fVk0WagCSg2iMFMAr%2FYAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBJQO5921UMbFih8R36wPKbAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDGKZY1Ud5ruy2QAXkQIBEIA7kCqci9GgUUosiHyHljyunBecaK4mzFfYaizAAupFhK1fQ4W6gD7Dznt1ySwTEh%2FyvkFBOtGlCRKyvcAAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgHjZhyMj%2BGyw%2Fo6H0e7Pcb2AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM%2BjtxG1byz%2FCN6K3TAgEQgDvKTsSt230zBIMDozjJXGl2bK2nDHma0cNLcL%2Bbko3Ypb1p8rVxpCEY14EoOFwLqnLsgsAv8Up6ptUW8gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAYeNBpkkHiEncIHq3LTjtKsAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzw1GL5w1bAPvYSsQ8CARCAO3x0LsA4TDNeFGs%2B62Oc2Gidx9ARXEm40t5f4lem%2FDiDwKWByCrTZZZlWGil2abaoNDgpwCxadl3y%2B9cAgAAAAAMAAAQAAAAAAAAAAAAAAAAABlIgUfnq6sVdUr0f1%2FpdFD%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADIdXjUI0neFWMDF7z3WfdsytaHdJ5%2Btra3RkER0U6Q9kAnXRHHXvQoM9WyJ9Ch6jV9Fmn1Y3O8RMNO%2Ft6wPPbds3GQ%3D&product=jira&product=confluence)**: production build, for Jira + Confluence. [Privacy policy](PRIVACY.md).
 
 1. Open the installation link, click **Get app** and choose your site. **Tick the Confluence checkbox** under *Select any additional Atlassian apps*: it is unticked by default, and without it the Confluence parts (ADR import, byline, Confluence ledger page) are missing. You need to be a site admin of a site with both Jira and Confluence; the Teamwork Graph read scopes are approved as part of the install. The app shares one decision ledger across both products.
-2. In Jira, open **Apps → Decision Ledger** and click **Load sample decisions**, or click the same button in any issue's **Precedent** panel (nine decisions for a fictional logistics SaaS, including a superseded one, a proposed one and one past its review date).
-3. Create an issue: *"Migrate customer login to Firebase Auth"*. Within a few seconds the Precedent panel shows **1 conflict**, and Precedent comments on the issue with the original reason.
+2. In Jira's sidebar, open **Apps → Decision Ledger** and click **Load sample decisions**, or click the same button in any issue's **Precedent** panel (open an issue, then **Apps → Precedent**). This adds nine decisions for a fictional logistics SaaS, including a superseded one, a proposed one and one past its review date.
+3. Create an issue: *"Migrate customer login to Firebase Auth"*. Within about 20 seconds Precedent comments on the issue with the original reason, and the issue's Precedent panel shows **1 conflict**.
 4. In the panel, try **It's intentional** (adds a note, clears the conflict) or **Propose a change** (creates a proposed decision; accept it in the ledger and the old one becomes superseded).
-5. In the ledger, use **Try it** to paste any proposal, **Scan open issues** to check the backlog, and **Import from Confluence** after creating an ADR page or a page with a `/decision` item.
+5. In Confluence, publish a page with the headings **Status**, **Considered options** (a bullet per option: `Option - reason`) and **Decision**, or add a `/decision` item to any page. It is imported into the ledger automatically; the page's **Precedent** byline shows it. In the ledger, **Try it** checks any text you type, **Scan open issues** checks the backlog, and **Import from Confluence** (under *Import & settings*) picks up pages that existed before the install.
 6. Open Rovo chat and pick the **Precedent** agent (Rovo has to be active on the site; on a brand-new organisation it may not be yet): "Does this issue contradict any of our decisions?", "Why don't we use GraphQL for the partner API?", "Record a decision: use Terraform instead of Pulumi because the SRE team knows HCL".
-7. MCP: enable external tools for the app in Atlassian Administration, then `claude mcp add --transport http precedent https://mcp.atlassian.com/forge/<app-id>` (the ledger's *Import & settings* tab shows the exact command). Drop [`skills/precedent/SKILL.md`](skills/precedent/SKILL.md) into your agent's skills folder.
+7. MCP (coding agents): an admin enables external tools for the app in Atlassian Administration. Then, with Claude Code installed (`npm install -g @anthropic-ai/claude-code`), run `claude mcp add --transport http precedent https://mcp.atlassian.com/forge/8cde0cc4-a4da-4ac1-af11-042895152865`, start `claude`, sign in with `/mcp`, and ask it to check a plan against your team's decisions. The ledger's *Import & settings* tab shows the same command. Optionally drop [`skills/precedent/SKILL.md`](skills/precedent/SKILL.md) into your agent's skills folder so it checks before adopting, replacing or removing a technology.
 
-## Develop
+## Run it yourself, from scratch
+
+This deploys your own copy of Precedent, under your own Atlassian developer account.
+
+### Prerequisites
+
+- **Node.js 24.22.1 or later** (the app runs on Forge's `nodejs24.x` runtime, and Forge CLI 16 needs Node `^22.23.4`, `^24.22.1` or `>=26.12.1`). Check with `node --version`.
+- **Git**.
+- **An Atlassian account** and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) for the Forge CLI login.
+- **An Atlassian Cloud site with Jira and Confluence** where you are a site admin. `forge site provision` creates a free developer demo site, or sign up for Jira Free and add Confluence Free. Rovo has to be active on the site for the agent; Atlassian only turns it on for organisations whose admin is on a verified business domain (not gmail.com and the like); the developer demo site from `forge site provision` had it in our testing.
+
+### Steps
 
 ```bash
-npm install
-npm test            # 59 unit + integration tests (engine, ADF readers, full service flow with fakes)
-forge login
-forge register      # first time only: creates the app and writes app.id into manifest.yml
-forge deploy
-forge install --site <your-site>.atlassian.net --product jira
-forge install --site <your-site>.atlassian.net --product confluence
+# 1. Forge CLI
+npm install -g @forge/cli
+forge --version                 # 16.x
+
+# 2. Code and dependencies
+git clone https://github.com/aaryannagda/codegeist-aaryan.git
+cd codegeist-aaryan
+npm ci
+
+# 3. Check it works locally (no Atlassian account needed)
+npm test                        # 59 unit + integration tests: engine, page readers, full service flow with fakes
+npm run check                   # bundles the backend and the three UIs with esbuild, to catch import errors
+
+# 4. Make it your own app
+forge login                     # your Atlassian email + API token
+forge register                  # "register an app you didn't create": creates your app and writes its id into manifest.yml
+npm run lint                    # forge lint
+
+# 5. Deploy and install (Jira first: it is the required product)
+forge deploy -e development
+forge install -e development --site <your-site>.atlassian.net --product jira
+forge install -e development --site <your-site>.atlassian.net --product confluence
 ```
 
-Code map: `src/engine` (pure, tested matcher and parsers), `src/services` (Jira/Confluence/Teamwork Graph clients, ingestion, checker), `src/store` (KVS), `src/resolvers.js` (UI), `src/actions.js` (Rovo/MCP), `src/triggers.js`, `src/frontend` (UI Kit).
+`forge register` and `forge install` ask you to accept the developer terms and to approve the app's permissions (listed under `permissions.scopes` in `manifest.yml`). `forge register` changes `app.id` in `manifest.yml`; keep that change local.
+
+Then follow steps 2 to 7 of *Install and try it* on your site. The MCP command in the ledger's *Import & settings* tab uses your own app id.
+
+### While developing
+
+- `forge tunnel` runs the functions locally against your site, so code changes apply without a deploy.
+- `forge logs -e development` shows function logs (triggers, resolvers, Rovo actions).
+- After changing scopes or modules in `manifest.yml`, run `forge deploy` and then `forge install --upgrade`.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| The Forge CLI reports an unsupported Node version | Install Node 24.22.1 or later. |
+| `npm ci` warns about install scripts for `esbuild` and `iframe-resizer` | Safe to ignore: npm 11+ blocks dependency install scripts by default, and the tests, bundles and deploys work without them. |
+| No comment on a new issue | Wait up to 20 seconds, then check `forge logs`. The issue must contradict a decision that is *active*; superseded and deprecated ones are ignored. |
+| Confluence ledger page says "App is not available" | The app is only installed in Jira: run the `--product confluence` install, or tick Confluence in the install dialog. |
+| No **Precedent** agent in Rovo | Rovo is not active on the site (see Prerequisites). Everything else works without it. |
+
+### Project layout
+
+| Path | What is in it |
+|---|---|
+| `manifest.yml` | Forge modules, permissions, runtime and the cross-product setup |
+| `src/index.js` | Entry point: exports every function handler named in the manifest |
+| `src/engine/` | The matcher and page readers: pure functions with no Forge APIs, unit-tested |
+| `src/services/` | Jira, Confluence and Teamwork Graph clients, decision import, the checker |
+| `src/store/` | Forge storage (KVS) helpers |
+| `src/resolvers.js`, `src/frontend/` | UI Kit screens: issue panel, Decision Ledger, Confluence byline |
+| `src/actions.js` | Rovo and MCP action handlers |
+| `src/triggers.js` | Issue and page events, daily sync, issue status lozenge |
+| `prompts/precedent.txt` | The Rovo agent's instructions |
+| `skills/precedent/SKILL.md` | Skill for coding agents that use the MCP tools |
+| `test/` | Vitest suites |
 
 ## Limits and next steps
 
