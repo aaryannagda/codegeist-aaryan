@@ -47,8 +47,8 @@ function Settings() {
         “Precedent decision check” and gets one comment explaining the decision.
       </Text>
       <Text>
-        In Jira, open the Decision Ledger, go to Setup, and under Pull request checks choose Create key. Paste the address and key here. Then turn on the merge check under
-        Repository settings &gt; Merge checks.
+        In Jira, open the Decision Ledger, go to Import &amp; settings, and under Pull request checks (Bitbucket) choose Create key. Paste the address and key here. Then, in
+        each repository, add the check under Repository settings &gt; Workflow &gt; Custom merge checks.
       </Text>
       {message ? (
         <SectionMessage appearance={message.appearance}>

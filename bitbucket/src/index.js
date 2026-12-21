@@ -65,7 +65,7 @@ resolver.define('getConnection', async () => {
 resolver.define('saveConnection', async (req) => {
   const url = String(req.payload?.url || '').trim();
   const key = String(req.payload?.key || '').trim();
-  if (!isWebTriggerUrl(url)) return { ok: false, problem: 'Paste the address from Precedent (Decision Ledger > Setup > Pull request checks). It starts with https:// and ends in hello.atlassian-dev.net/…' };
+  if (!isWebTriggerUrl(url)) return { ok: false, problem: 'Paste the address from Precedent (Decision Ledger > Import & settings > Pull request checks). It starts with https:// and ends in hello.atlassian-dev.net/…' };
   if (!/^prc_[\w-]{20,}$/.test(key)) return { ok: false, problem: 'Paste the key from the same place. It starts with prc_.' };
   try {
     const res = await askPrecedent({ url, key }, { ping: true });

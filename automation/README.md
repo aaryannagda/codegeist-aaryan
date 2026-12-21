@@ -64,7 +64,7 @@ Make one rule per decision that matters most, or use rule 2 for everything.
 ## 5. Escalate review tasks that sit too long
 
 Precedent opens review tasks, labelled `precedent-review`, when a decision's review date is
-near (Decision Ledger > Setup > Review reminders).
+near (Decision Ledger > Import & settings > Review reminders).
 
 - **Trigger:** Scheduled, weekly, with the JQL
   `labels = precedent-review AND statusCategory != Done AND duedate < -14d`

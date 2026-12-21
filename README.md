@@ -140,11 +140,11 @@ Then follow steps 2 to 7 of *Install and try it* on your site. The MCP command i
 
 ### Optional integrations (v3)
 
-All are off or empty until someone turns them on, and each says in the ledger's Setup tab what it needs.
+All are off or empty until someone turns them on, and each says in the ledger's *Import & settings* tab what it needs.
 
-- **Review reminders:** in Setup, enter the project key where review tasks should go. Pick an owner on each decision (the owner field) so the task is assigned.
-- **AI second opinion:** a Jira admin turns it on in Setup and picks a model (Claude Opus 5.5 by default; Sonnet 5.5 and Haiku 5.5 cost less). Forge LLM usage is billed to the site; the Setup tab shows this month's questions and tokens.
-- **Bitbucket pull request checks:** see [`bitbucket/README.md`](bitbucket/README.md). In short: `forge register` and `forge deploy` in `bitbucket/`, install it on the workspace, create a key in Setup → Pull request checks, paste it into Workspace settings → Precedent, and turn the merge check on per repository.
+- **Review reminders:** in *Import & settings*, enter the project key where review tasks should go. Pick an owner on each decision (the owner field) so the task is assigned.
+- **AI second opinion:** a Jira admin turns it on in *Import & settings* and picks a model (Claude Opus 5.5 by default; Sonnet 5.5 and Haiku 5.5 cost less). Forge LLM usage is billed to the site; the tab shows this month's questions and tokens.
+- **Bitbucket pull request checks:** see [`bitbucket/README.md`](bitbucket/README.md). In short: `forge register` and `forge deploy` in `bitbucket/`, install it on a team workspace (not a personal one), create a key in *Import & settings → Pull request checks (Bitbucket)*, paste it into Bitbucket's Workspace settings → Forge Apps → Precedent, and add the check in each repository under Repository settings → Workflow → Custom merge checks.
 - **JQL and Automation:** on by default; see [`automation/README.md`](automation/README.md). Run *Scan open issues* once after upgrading so older issues get the property.
 
 ### Teamwork Graph connector
@@ -173,7 +173,7 @@ The connector that writes every decision into the Teamwork Graph as an `atlassia
 # permissions.scopes: write:object:jira, read:object:jira, delete:object:jira
 ```
 
-Then a site admin connects *Precedent decisions* under Atlassian Administration → Apps → Connected apps → Precedent → Connections. Precedent sends the whole ledger on the queue, pushes every change as it happens, and re-sends anything missed in the daily job. Until then the ledger's Setup tab says the graph is not connected, and nothing else changes.
+Then a site admin connects *Precedent decisions* under Atlassian Administration → Apps → Connected apps → Precedent → Connections. Precedent sends the whole ledger on the queue, pushes every change as it happens, and re-sends anything missed in the daily job. Until then the ledger's *Import & settings* tab says the graph is not connected, and nothing else changes.
 
 ### Runs on Atlassian
 

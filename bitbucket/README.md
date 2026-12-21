@@ -19,9 +19,10 @@ web trigger, and Precedent answers with the verdict.
     reason. The comment is posted again only when a new decision is involved.
   - A **possible** conflict passes, with a comment.
   - If Precedent cannot be reached, the check **passes** and says so. A ledger outage should not
-    stop a release. To enforce it, make the check *Required* in the merge check settings.
-- **Workspace settings → Precedent**: paste Precedent's address and key. Both are checked before
-  they are saved, and the key is kept in Forge's encrypted secret storage.
+    stop a release. To block merges on a conflict, tick *Required* when you add the check
+    (Bitbucket Premium); otherwise it warns without blocking.
+- **Workspace settings → Forge Apps → Precedent**: paste Precedent's address and key. Both are
+  checked before they are saved, and the key is kept in Forge's encrypted secret storage.
 
 ## Set it up
 
@@ -42,12 +43,19 @@ and calling Forge web triggers (`*.hello.atlassian-dev.net`).
 
 Then:
 
-1. In Jira, open **Apps → Decision Ledger → Setup → Pull request checks** and choose **Create
-   key** (Jira administrators only). Copy the address and the key: the key is shown once.
-2. In Bitbucket, open **Workspace settings → Precedent**, paste both, and choose **Connect**.
-3. In each repository, open **Repository settings → Merge checks** and turn on **Precedent
-   decision check** (Recommended or Required). A workspace admin may first need to allow custom
-   merge checks for the workspace.
+1. In Jira, open **Apps → Decision Ledger → Import & settings → Pull request checks
+   (Bitbucket)** and choose **Create key** (Jira administrators only). Copy the address and the
+   key: the key is shown once.
+2. In Bitbucket, open **Workspace settings**. **Forge Apps** is a collapsed group at the bottom of
+   the left menu: expand it, choose **Precedent**, paste both, and choose **Connect**.
+3. In each repository, open **Repository settings → Workflow → Custom merge checks**. Next to
+   **Precedent for Bitbucket**, choose **Add check**, pick **Precedent decision check** and the
+   branch (usually the main branch), and save. Leave it *Not required* to warn only; *Required*
+   blocks merges on a conflict and needs Bitbucket Premium. On Premium, a workspace admin can add
+   it once for every repository under **Workspace settings → Workflow → Custom merge checks**.
+4. To try it, open a pull request titled "Move orders to MongoDB" (or one that adds `mongoose` to
+   `package.json`) against a ledger that rejected MongoDB. Merge checks run on pull requests only:
+   a commit pushed straight to the main branch is not checked.
 
 To revoke access, choose **Revoke key** in the Decision Ledger. The companion app then passes
 every check without asking Precedent until it gets a new key.

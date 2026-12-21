@@ -965,7 +965,7 @@ function IntegrationsSection({ data, reload }) {
               <Box xcss={tileStyle}>
                 <Text>{newKey.key}</Text>
               </Box>
-              <Text size="small">In Bitbucket: Workspace settings → Precedent. Paste both, then turn on the merge check under Repository settings → Merge checks.</Text>
+              <Text size="small">In Bitbucket: Workspace settings → Forge Apps → Precedent (Forge Apps is collapsed at the bottom of the menu). Paste both and choose Connect. Then, in each repository, add the check under Repository settings → Workflow → Custom merge checks.</Text>
             </Stack>
           </SectionMessage>
         ) : null}

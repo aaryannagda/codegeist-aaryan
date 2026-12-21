@@ -6,7 +6,7 @@
 //                         <--{conflicts, possible, markdown}--
 //
 // The web trigger URL is public, so every call must carry the key an admin creates in the
-// Decision Ledger (Setup > Pull request checks). Only a SHA-256 hash of the key is stored, in KVS
+// Decision Ledger (Import & settings > Pull request checks). Only a SHA-256 hash of the key is stored, in KVS
 // secret storage; the key itself is shown once.
 
 import crypto from 'node:crypto';

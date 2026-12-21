@@ -55,7 +55,7 @@ export function mergeCheckResult(res) {
 export async function runMergeCheck(event, deps) {
   const cfg = await deps.config();
   if (!cfg?.url || !cfg?.key) {
-    return { success: true, message: 'Precedent is not connected yet. A workspace admin can connect it under Workspace settings > Precedent.' };
+    return { success: true, message: 'Precedent is not connected yet. A workspace admin can connect it under Workspace settings > Forge Apps > Precedent.' };
   }
   const ws = event?.workspace?.uuid;
   const repo = event?.repository?.uuid;
