@@ -6,12 +6,12 @@
 // again as that person when the panel opens, so nobody sees an issue they cannot open.
 
 import { rankPastBugs } from '../engine/bugMatch.js';
-import { fixOutcome } from '../engine/reverts.js';
+import { DID_NOT_HOLD, fixOutcome } from '../engine/reverts.js';
 import { extractDistinctiveBigrams, extractDistinctiveTerms } from '../engine/similarity.js';
 import { extractSignatures, jqlPhrase, jqlString, jqlTerm } from '../engine/signatures.js';
 import { claimOnce, getExpiring, getSettings, logActivity, setExpiring } from '../store/index.js';
 import { DETAIL_FIELDS, addIssueComment, getIssue, getIssueChangelog, searchIssues, statusCategories, visibleIssues } from './atlassian.js';
-import { linkedPullRequests } from './graph.js';
+import { deploymentSummary, developmentStatus, linkedPullRequests } from './graph.js';
 
 const TTL_DAYS = 14;
 const ENRICH_TIMEOUT_MS = 4000;
@@ -117,15 +117,23 @@ export async function storedOrFreshPastFixes(issue, { settings, force = false } 
 
 /** What happened after a past bug was fixed, from its status history, links and pull requests. */
 async function outcomeFor(past, { cloudId, asUser, categories }) {
-  const [changelog, prs] = await Promise.allSettled([
+  const graphOk = asUser && cloudId;
+  const [changelog, prs, dev] = await Promise.allSettled([
     getIssueChangelog(past.key, { asUser }),
     // Teamwork Graph runs only as a user; it can fail with "not permitted" inside Rovo actions
-    asUser && cloudId ? linkedPullRequests(cloudId, past.id) : Promise.resolve({ items: [] }),
+    graphOk ? linkedPullRequests(cloudId, past.id) : Promise.resolve({ items: [] }),
+    graphOk ? developmentStatus(cloudId, past.id) : Promise.resolve({ deployments: [] }),
   ]);
   const transitions = changelog.status === 'fulfilled' ? changelog.value : [];
   const prItems = prs.status === 'fulfilled' ? prs.value.items || [] : [];
-  const outcome = fixOutcome({ prs: prItems, transitions, categories, links: past.links || [] });
-  return { ...outcome, prs: prItems.slice(0, 5), prsUnavailable: prs.status === 'fulfilled' ? prs.value.unavailable || null : 'Teamwork Graph request failed' };
+  const deployments = dev.status === 'fulfilled' ? dev.value.deployments || [] : [];
+  const outcome = fixOutcome({ prs: prItems, transitions, categories, links: past.links || [], deployments });
+  return {
+    ...outcome,
+    prs: prItems.slice(0, 5),
+    deployment: deploymentSummary(deployments),
+    prsUnavailable: prs.status === 'fulfilled' ? prs.value.unavailable || null : 'Teamwork Graph request failed',
+  };
 }
 
 /**
@@ -195,7 +203,7 @@ export async function onBugCreated(issue, { settings } = {}) {
   if (!past || past.project !== issue.project) return record;
   const categories = await statusCategories();
   const outcome = await outcomeFor(past, { asUser: false, categories });
-  if (outcome.state !== 'reverted' && outcome.state !== 'reopened') return record;
+  if (!DID_NOT_HOLD.has(outcome.state)) return record;
   if (!(await claimOnce(`revert:${issue.id || issue.key}:${past.key}`))) return record;
   await addIssueComment(issue.key, revertCommentAdf(past, outcome)).catch((e) => console.warn(`could not comment on ${issue.key}`, e.message));
   return record;

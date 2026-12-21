@@ -7,6 +7,8 @@ import { claimComment, getCheck, getDecision, getSettings, logActivity, recordCo
 import { addIssueComment, getIssue, getPage, searchIssues, updateIssueComment } from './atlassian.js';
 import { currentIndex } from './decisions.js';
 import { decisionIdsFromPage } from './ingest.js';
+import { syncIssueProperty } from './issueProperty.js';
+import { withSecondOpinion } from './secondOpinion.js';
 
 const MAX_FINDINGS = 8;
 
@@ -36,7 +38,8 @@ export function issueText(issue) {
 export async function checkProposal(text, { tags = [], limit = MAX_FINDINGS, excludeDecisionIds = [] } = {}) {
   const [{ index }, settings] = await Promise.all([currentIndex(), getSettings()]);
   const res = checkText(text, index, { tags, limit, excludeDecisionIds, sensitivity: settings.sensitivity });
-  return { ...res, sensitivity: settings.sensitivity };
+  const ai = await withSecondOpinion(text, res.findings, { settings });
+  return { ...res, findings: ai.findings, counts: countVerdicts(ai.findings), sensitivity: settings.sensitivity, aiSecondOpinion: Boolean(settings.aiSecondOpinion) };
 }
 
 /**
@@ -52,7 +55,8 @@ export async function checkIssue(key, opts = {}) {
   const ledgerVersion = version;
   const textHash = hashText(`${text}${(issue.labels || []).join(',')}${(issue.components || []).join(',')}|${issue.project || ''}`);
 
-  if (!opts.force && previous && previous.textHash === textHash && previous.ledgerVersion === ledgerVersion && previous.sensitivity === settings.sensitivity) {
+  const ai = Boolean(settings.aiSecondOpinion);
+  if (!opts.force && previous && previous.textHash === textHash && previous.ledgerVersion === ledgerVersion && previous.sensitivity === settings.sensitivity && Boolean(previous.ai) === ai) {
     return previous;
   }
 
@@ -65,7 +69,8 @@ export async function checkIssue(key, opts = {}) {
     // decisions scoped to other projects, components or labels do not apply here
     context: { projectKey: issue.project, components: issue.components || [], labels: issue.labels || [] },
   });
-  const findings = applyOverrides(res.findings, previous);
+  const second = await withSecondOpinion(text, res.findings, { settings });
+  const findings = applyOverrides(second.findings, previous);
   const check = {
     kind: 'issue',
     id: issue.key,
@@ -80,6 +85,7 @@ export async function checkIssue(key, opts = {}) {
     textHash,
     ledgerVersion,
     sensitivity: settings.sensitivity,
+    ai,
     findings,
     counts: countVerdicts(findings.filter((f) => !f.acknowledged)),
     acknowledged: previous?.acknowledged || {},
@@ -113,6 +119,7 @@ export async function checkIssue(key, opts = {}) {
   }
   if (settings.autoComment) await healComments(issue.key, check);
   await saveCheck('issue', issue.key, check);
+  await syncIssueProperty(issue, check, settings);
   if (fresh.length) {
     await logActivity({ type: 'conflict-found', target: issue.key, title: issue.summary, decisions: fresh.map((f) => f.decisionId), by: opts.actor || null });
   }
@@ -201,8 +208,10 @@ export async function acknowledge(kind, id, decisionId, { note = '', accountId =
   const acknowledged = { ...(check.acknowledged || {}), [decisionId]: { note: String(note).slice(0, 500), accountId, at: new Date().toISOString() } };
   const findings = check.findings.map((f) => (f.decisionId === decisionId ? { ...f, acknowledged: acknowledged[decisionId] } : f));
   const next = { ...check, acknowledged, findings, counts: countVerdicts(findings.filter((f) => !f.acknowledged)) };
-  if (kind === 'issue' && (await getSettings()).autoComment) await healComments(id, next);
+  const settings = await getSettings();
+  if (kind === 'issue' && settings.autoComment) await healComments(id, next);
   await saveCheck(kind, id, next);
+  if (kind === 'issue') await syncIssueProperty({ id: next.issueId, key: id }, next, settings);
   await logActivity({ type: 'acknowledged', target: kind === 'issue' ? id : `page:${id}`, decisionId, note: String(note).slice(0, 140), by: accountId });
   return next;
 }
@@ -218,8 +227,10 @@ export async function unacknowledge(kind, id, decisionId) {
     return rest;
   });
   const next = { ...check, acknowledged, findings, counts: countVerdicts(findings.filter((f) => !f.acknowledged)) };
-  if (kind === 'issue' && (await getSettings()).autoComment) await healComments(id, next);
+  const settings = await getSettings();
+  if (kind === 'issue' && settings.autoComment) await healComments(id, next);
   await saveCheck(kind, id, next);
+  if (kind === 'issue') await syncIssueProperty({ id: next.issueId, key: id }, next, settings);
   return next;
 }
 

@@ -21,7 +21,7 @@ import {
   teamFieldId,
   visibleIssues,
 } from './atlassian.js';
-import { linkedPullRequests, pagePeople } from './graph.js';
+import { deploymentSummary, developmentStatus, linkedPullRequests, pagePeople, spaceTeams, workItemGoals } from './graph.js';
 import { withTimeout } from './pastFixes.js';
 
 const TTL_DAYS = 7;
@@ -169,17 +169,26 @@ async function childProgress(key) {
 }
 
 async function enrichIssue(issue, { cloudId }) {
-  const [lead, progress, prs] = await Promise.allSettled([
-    issue.assignee || issue.reporter ? Promise.resolve(null) : projectLead(issue.project),
-    /epic|initiative/i.test(issue.issueType) ? childProgress(issue.key) : Promise.resolve(null),
+  const none = Promise.resolve(null);
+  const [lead, progress, prs, teams, goals, dev] = await Promise.allSettled([
+    issue.assignee || issue.reporter ? none : projectLead(issue.project),
+    /epic|initiative/i.test(issue.issueType) ? childProgress(issue.key) : none,
     cloudId ? linkedPullRequests(cloudId, issue.id) : Promise.resolve({ items: [] }),
+    // Teamwork Graph context: the project's Atlassian team, the goals the work serves, and where it shipped
+    cloudId && !issue.team && issue.projectId ? spaceTeams(cloudId, 'jira', issue.projectId) : none,
+    cloudId ? workItemGoals(cloudId, issue.id) : none,
+    cloudId ? developmentStatus(cloudId, issue.id) : none,
   ]);
-  const owner = issue.assignee || issue.reporter || (lead.status === 'fulfilled' ? lead.value : null);
+  const value = (r) => (r.status === 'fulfilled' ? r.value : null);
+  const owner = issue.assignee || issue.reporter || value(lead);
+  const team = issue.team || value(teams)?.items?.[0]?.name || issue.projectName || issue.project;
   return {
     owner: owner ? { accountId: owner.accountId, name: owner.name, role: issue.assignee ? 'assignee' : issue.reporter ? 'reporter' : 'project lead' } : null,
-    team: issue.team || issue.projectName || issue.project,
-    progress: progress.status === 'fulfilled' ? progress.value : null,
+    team,
+    progress: value(progress),
     pullRequests: prs.status === 'fulfilled' ? (prs.value.items || []).length : null,
+    goals: (value(goals)?.items || []).map((g) => ({ name: g.name, key: g.key, url: g.url, state: g.state, atRisk: g.atRisk })),
+    deployment: deploymentSummary(value(dev)?.deployments || []),
   };
 }
 
@@ -208,7 +217,7 @@ export async function relatedWorkView(kind, id, { cloudId, force = false } = {})
   ]);
   const issueBy = new Map(issues.map((i) => [i.key, i]));
   const pageBy = new Map(pages.map((p) => [p.id, p]));
-  const empty = { owner: null, team: null, progress: null, pullRequests: null };
+  const empty = { owner: null, team: null, progress: null, pullRequests: null, goals: [], deployment: null };
   const matches = await Promise.all(
     record.matches.map(async (m) => {
       if (m.kind === 'issue') {
@@ -219,9 +228,21 @@ export async function relatedWorkView(kind, id, { cloudId, force = false } = {})
       }
       const p = pageBy.get(m.id);
       if (!p) return null;
-      const people = await withTimeout(pagePeople(cloudId, p.id), ENRICH_TIMEOUT_MS, { owners: [] });
+      const [people, teams] = await Promise.all([
+        withTimeout(pagePeople(cloudId, p.id), ENRICH_TIMEOUT_MS, { owners: [] }),
+        cloudId && p.spaceId ? withTimeout(spaceTeams(cloudId, 'confluence', p.spaceId), ENRICH_TIMEOUT_MS, { items: [] }) : { items: [] },
+      ]);
       const owner = people.owners?.[0] || null;
-      return { kind: 'page', id: p.id, title: p.title, url: p.url, team: p.spaceName || p.spaceKey, score: m.score, reasons: m.reasons, owner: owner ? { accountId: owner.accountId, name: owner.name, role: 'page owner' } : null };
+      return {
+        kind: 'page',
+        id: p.id,
+        title: p.title,
+        url: p.url,
+        team: teams.items?.[0]?.name || p.spaceName || p.spaceKey,
+        score: m.score,
+        reasons: m.reasons,
+        owner: owner ? { accountId: owner.accountId, name: owner.name, role: 'page owner' } : null,
+      };
     })
   );
   return { kind, id, checkedAt: record.checkedAt, matches: matches.filter(Boolean) };

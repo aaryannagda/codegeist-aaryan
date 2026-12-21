@@ -16,6 +16,12 @@ import { getJob, startJob } from './services/jobs.js';
 import { approximateCount, searchConfluence, visibleIssues } from './services/atlassian.js';
 import { listExpiring } from './store/index.js';
 import { cqlString } from './engine/signatures.js';
+import { reviewState } from './engine/reviews.js';
+import { workItemGoals } from './services/graph.js';
+import { graphStatus, syncAllDecisions } from './services/graphConnector.js';
+import { createPrCheckKey, prCheckStatus, revokePrCheckKey } from './services/prChecks.js';
+import { reviewTaskFor, reviewsDue, runReviewReminders } from './services/reminders.js';
+import { AI_MODELS, aiUsage } from './services/secondOpinion.js';
 
 const resolver = new Resolver();
 
@@ -43,6 +49,11 @@ function ledgerPaths() {
 }
 
 const accountOf = (req) => req.context?.accountId || null;
+
+/** A best-effort call that must not hold up the panel. */
+function withBudget(promise, ms, fallback) {
+  return Promise.race([promise.catch(() => fallback), new Promise((resolve) => setTimeout(() => resolve(fallback), ms))]);
+}
 const cloudOf = (req) => req.context?.cloudId || null;
 
 /** Run fn only if this user may change the ledger (always, unless the site is in admins-only mode). */
@@ -66,8 +77,10 @@ function decisionCard(d) {
     status: d.status,
     tags: d.tags || [],
     owner: d.owner || null,
+    ownerAccountId: d.ownerAccountId || null,
     decidedAt: d.decidedAt,
     reviewBy: d.reviewBy || null,
+    review: reviewState(d),
     supersededBy: d.supersededBy || null,
     supersedes: d.supersedes || null,
     proposedToSupersede: d.proposedToSupersede || null,
@@ -103,7 +116,9 @@ resolver.define('getIssueView', async (req) => {
   const conflicting = openConflicts(check);
   const prs = conflicting.length ? await linkedPullRequests(cloudOf(req), check.issueId) : { items: [] };
   const people = conflicting.length ? await peopleFor(req, findings.filter((f) => conflicting.some((c) => c.decisionId === f.decisionId)).map((f) => f.decision)) : {};
-  return { issueKey: key, check: { ...check, findings }, prs, people, ledgerSize: decisions.length, ledgerPaths: ledgerPaths(), features };
+  // what is at stake: goals this work serves (Teamwork Graph), shown next to a conflict
+  const goals = conflicting.length ? await withBudget(workItemGoals(cloudOf(req), check.issueId), 4000, { items: [] }) : { items: [] };
+  return { issueKey: key, check: { ...check, findings }, prs, people, goals: goals.items || [], ledgerSize: decisions.length, ledgerPaths: ledgerPaths(), features };
 });
 
 // Fixed before? (loaded after the decision check, so the panel opens fast)
@@ -240,6 +255,7 @@ resolver.define('getLedger', async (req) => {
     proposed: decisions.filter((d) => d.status === 'proposed').length,
     superseded: decisions.filter((d) => d.status === 'superseded').length,
     reviewDue: decisions.filter((d) => d.status === 'active' && d.reviewBy && new Date(d.reviewBy) < now).length,
+    reviewSoon: decisions.filter((d) => reviewState(d, { leadDays: settings.reviewLeadDays || 14 })?.state === 'due-soon').length,
     openConflicts: conflicts.filter((c) => !c.done).length,
     checked: checks.length + pageChecks.length,
   };
@@ -254,8 +270,32 @@ resolver.define('getLedger', async (req) => {
     appId: appUuid(),
     confluence,
     permissions,
+    aiModels: AI_MODELS,
   };
 });
+
+// ---------------------------------------------------------------- v3: integrations (Setup tab)
+
+resolver.define('getIntegrations', async (req) => {
+  const settings = await getSettings();
+  const [graph, prChecks, usage, due] = await Promise.all([
+    graphStatus().catch(() => ({ connected: false })),
+    prCheckStatus().catch(() => ({ configured: false })),
+    aiUsage().catch(() => null),
+    reviewsDue({ settings }).catch(() => []),
+  ]);
+  const reviews = await Promise.all(
+    due.slice(0, 20).map(async (r) => ({ id: r.decision.id, title: r.decision.title, owner: r.decision.owner || null, reviewBy: r.reviewBy, state: r.state, days: r.days, task: await reviewTaskFor(r.decision).catch(() => null) }))
+  );
+  return { graph, prChecks, aiUsage: usage, reviews, isAdmin: await isAdmin(accountOf(req)) };
+});
+
+const adminOnly = async (req, fn) => ((await isAdmin(accountOf(req))) ? fn() : { ok: false, forbidden: true, problems: ['Only Jira administrators and project administrators can do this.'] });
+
+resolver.define('createPrCheckKey', async (req) => adminOnly(req, async () => ({ ok: true, ...(await createPrCheckKey(accountOf(req))) })));
+resolver.define('revokePrCheckKey', async (req) => adminOnly(req, async () => ({ ok: true, ...(await revokePrCheckKey(accountOf(req))) })));
+resolver.define('syncGraphNow', async (req) => managed(req, async () => ({ ok: true, ...(await syncAllDecisions({ full: true })) })));
+resolver.define('runReviewRemindersNow', async (req) => managed(req, async () => ({ ok: true, ...(await runReviewReminders()) })));
 
 resolver.define('getDecisionDetail', async (req) => {
   const d = await getDecision(req.payload?.id);
@@ -409,6 +449,16 @@ resolver.define('saveSettings', async (req) => {
   if (typeof p.checkPages === 'boolean') patch.checkPages = p.checkPages;
   if (['strict', 'balanced', 'eager'].includes(p.sensitivity)) patch.sensitivity = p.sensitivity;
   if (p.scanLabels) patch.scanLabels = String(p.scanLabels).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  // the AI second opinion is billable: only admins switch it or change its model
+  if ((p.aiSecondOpinion !== undefined || p.aiModel !== undefined) && !(await isAdmin(accountOf(req)))) {
+    return { ok: false, problems: ['Only Jira administrators and project administrators can change the AI second opinion.'], forbidden: true };
+  }
+  if (typeof p.aiSecondOpinion === 'boolean') patch.aiSecondOpinion = p.aiSecondOpinion;
+  if (AI_MODELS.some((m) => m.value === p.aiModel)) patch.aiModel = p.aiModel;
+  if (p.reviewTaskProject !== undefined) patch.reviewTaskProject = String(p.reviewTaskProject || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
+  if (p.reviewTaskType !== undefined) patch.reviewTaskType = String(p.reviewTaskType || 'Task').trim().slice(0, 60) || 'Task';
+  if (Number(p.reviewLeadDays) > 0) patch.reviewLeadDays = days(p.reviewLeadDays, 1, 90);
+  if (typeof p.issueProperty === 'boolean') patch.issueProperty = p.issueProperty;
   return saveSettings(patch);
 });
 

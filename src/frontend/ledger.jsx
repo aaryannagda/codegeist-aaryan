@@ -31,6 +31,7 @@ import ForgeReconciler, {
   TextArea,
   Textfield,
   Toggle,
+  UserPicker,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { FindingCard, SmallButton, StatusLozenge, VerdictLozenge, formatDate, sourceLabel, tileStyle, timeAgo } from './shared.jsx';
@@ -88,6 +89,20 @@ function activityText(a) {
       return `${a.target} looks like a bug fixed before (${(a.matches || []).join(', ')})`;
     case 'related-work-found':
       return `${targetLabel(a.target)} overlaps work elsewhere${a.title ? ` (“${a.title}”)` : ''}`;
+    case 'review-task-created':
+      return `${a.target} opened to review ${a.decisionId}${a.title ? ` (“${a.title}”)` : ''}`;
+    case 'pr-checked':
+      return `Pull request ${a.title ? `“${a.title}”` : a.target} checked${a.conflicts ? `: contradicts ${(a.decisions || []).slice(0, a.conflicts).join(', ')}` : ', no conflicts'}`;
+    case 'pr-check-key-created':
+      return 'A pull request check key was created';
+    case 'pr-check-key-revoked':
+      return 'The pull request check key was revoked';
+    case 'graph-connected':
+      return 'Connected to the Teamwork Graph';
+    case 'graph-disconnected':
+      return 'Disconnected from the Teamwork Graph';
+    case 'graph-synced':
+      return `Sent ${a.count} decisions to the Teamwork Graph`;
     default:
       return a.type;
   }
@@ -112,6 +127,7 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
   const [rationale, setRationale] = useState(initial?.rationale || '');
   const [tags, setTags] = useState((initial?.tags || []).join(', '));
   const [reviewBy, setReviewBy] = useState(initial?.reviewBy || '');
+  const [owner, setOwner] = useState(initial?.ownerAccountId ? { id: initial.ownerAccountId, name: initial.owner || '' } : null);
   const [status, setStatus] = useState(STATUS_OPTIONS.find((o) => o.value === (initial?.status || 'active')));
   const [busy, setBusy] = useState(false);
   const [problems, setProblems] = useState([]);
@@ -128,6 +144,7 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
       rationale,
       tags,
       reviewBy: reviewBy || undefined,
+      ...(owner ? { ownerAccountId: owner.id, owner: owner.name || initial?.owner || undefined } : {}),
       status: status?.value,
       // empty everywhere = applies to all work
       scope: { projectKeys: projects, components, labels: scopeLabels },
@@ -175,6 +192,15 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
             <Stack space="space.050" grow="fill">
               <Label labelFor="f-review">Review by (YYYY-MM-DD)</Label>
               <Textfield id="f-review" value={reviewBy} onChange={(e) => setReviewBy(e.target.value)} placeholder="2027-06-30" />
+            </Stack>
+            <Stack space="space.050" grow="fill">
+              <UserPicker
+                label="Owner (gets the review task)"
+                name="f-owner"
+                placeholder="Pick a person"
+                defaultValue={initial?.ownerAccountId || undefined}
+                onChange={(u) => setOwner(u && u.id ? { id: u.id, name: u.name } : null)}
+              />
             </Stack>
             <Stack space="space.050" grow="fill">
               <Label labelFor="f-status">Status</Label>
@@ -809,6 +835,165 @@ const GOVERNANCE_OPTIONS = [
   { label: 'Admins only: others propose, administrators accept', value: 'admins-only' },
 ];
 
+// ---------------------------------------------------------------- v3 integrations
+
+function IntegrationsSection({ data, reload }) {
+  const s = data.settings;
+  const models = data.aiModels || [];
+  const [info, setInfo] = useState(null);
+  const [ai, setAi] = useState(Boolean(s.aiSecondOpinion));
+  const [model, setModel] = useState(models.find((m) => m.value === s.aiModel) || models[0] || null);
+  const [newKey, setNewKey] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState(null);
+  const load = async () => setInfo(await invoke('getIntegrations', {}));
+  useEffect(() => {
+    load();
+  }, []);
+  const run = async (name, fn) => {
+    setBusy(name);
+    setMsg(null);
+    try {
+      await fn();
+    } finally {
+      setBusy('');
+      await load();
+    }
+  };
+  if (!info) return <Spinner label="Loading integrations" />;
+  const admin = info.isAdmin;
+  const usage = info.aiUsage;
+
+  return (
+    <Stack space="space.300">
+      {msg ? (
+        <SectionMessage appearance={msg.appearance}>
+          <Text>{msg.text}</Text>
+        </SectionMessage>
+      ) : null}
+
+      <Stack space="space.100">
+        <Heading size="small">Decisions due for review</Heading>
+        {info.reviews.length ? (
+          <DynamicTable
+            head={{ cells: [{ key: 'd', content: 'Decision' }, { key: 'w', content: 'Review by' }, { key: 'o', content: 'Owner' }, { key: 't', content: 'Review task' }] }}
+            rows={info.reviews.map((r) => ({
+              key: r.id,
+              cells: [
+                { key: 'd', content: <Text>{`${r.id}: ${r.title}`}</Text> },
+                { key: 'w', content: <Lozenge appearance={r.state === 'overdue' ? 'moved' : 'inprogress'}>{`${formatDate(r.reviewBy)} (${r.state === 'overdue' ? `${-r.days} days ago` : r.days === 0 ? 'today' : `in ${r.days} days`})`}</Lozenge> },
+                { key: 'o', content: <Text>{r.owner || '-'}</Text> },
+                { key: 't', content: <Text>{r.task || (s.reviewTaskProject ? 'opens with the daily run' : '-')}</Text> },
+              ],
+            }))}
+          />
+        ) : (
+          <Text color="color.text.subtle">Nothing is due for review in the next {s.reviewLeadDays || 14} days.</Text>
+        )}
+        {s.reviewTaskProject ? (
+          <Inline>
+            <Button isDisabled={Boolean(busy)} onClick={() => run('reviews', async () => {
+              const r = await invoke('runReviewRemindersNow', {});
+              setMsg(r.ok === false ? { appearance: 'warning', text: (r.problems || ['Not allowed']).join(' ') } : { appearance: 'success', text: r.created.length ? `Opened ${r.created.join(', ')}.` : 'No new review tasks were needed.' });
+            })}>
+              {busy === 'reviews' ? 'Opening…' : 'Open review tasks now'}
+            </Button>
+          </Inline>
+        ) : null}
+      </Stack>
+
+      <Stack space="space.100">
+        <Heading size="small">AI second opinion</Heading>
+        <Text color="color.text.subtle">
+          Some decisions name no product ("no production deploys on Fridays"), so a ticket that breaks them only shows as related. With this on, Precedent asks an Atlassian-hosted Claude model whether such work goes against the decision. An answer counts only if it quotes the ticket and the decision word for word, and it can only ask for a look (Check decisions), never raise a conflict or post a comment. Forge LLM usage is billed to your site.
+        </Text>
+        <Inline space="space.100" alignBlock="center">
+          <Toggle id="ai-second" isChecked={ai} isDisabled={!admin} onChange={() => setAi(!ai)} />
+          <Label labelFor="ai-second">Ask for a second opinion when no option is named</Label>
+        </Inline>
+        <Stack space="space.050">
+          <Label labelFor="ai-model">Model</Label>
+          <Select inputId="ai-model" options={models} value={model} isDisabled={!admin} onChange={setModel} />
+        </Stack>
+        <Inline space="space.100" alignBlock="center">
+          <Button isDisabled={!admin || Boolean(busy)} onClick={() => run('ai', async () => {
+            const r = await invoke('saveSettings', { aiSecondOpinion: ai, aiModel: model?.value });
+            setMsg(r?.ok === false ? { appearance: 'warning', text: (r.problems || ['Not saved']).join(' ') } : { appearance: 'success', text: ai ? 'AI second opinion is on.' : 'AI second opinion is off.' });
+            await reload();
+          })}>
+            Save
+          </Button>
+          {usage ? <Text size="small" color="color.text.subtlest">{`This month: ${usage.calls} questions, ${usage.inputTokens + usage.outputTokens} tokens`}</Text> : null}
+          {!admin ? <Text size="small" color="color.text.subtlest">Only Jira administrators can change this.</Text> : null}
+        </Inline>
+      </Stack>
+
+      <Stack space="space.100">
+        <Heading size="small">Teamwork Graph</Heading>
+        {info.graph.connected ? (
+          <Text>{`Connected. Decisions are searchable in Rovo${info.graph.lastSync ? `; last sync ${timeAgo(info.graph.lastSync)}${info.graph.lastCount != null ? ` (${info.graph.lastCount} sent)` : ''}` : ''}.`}</Text>
+        ) : (
+          <Text color="color.text.subtle">
+            Not connected. To make every decision findable in Rovo Search and Chat, a site admin opens Atlassian Administration → Apps → Connected apps → Precedent → Connections and connects "Precedent decisions". Precedent then keeps the graph in step with the ledger.
+          </Text>
+        )}
+        {info.graph.connected ? (
+          <Inline>
+            <Button isDisabled={Boolean(busy)} onClick={() => run('graph', async () => {
+              const r = await invoke('syncGraphNow', {});
+              setMsg(r.ok === false ? { appearance: 'warning', text: (r.problems || ['Not allowed']).join(' ') } : { appearance: 'success', text: `Sent ${r.sent} decisions to the Teamwork Graph.` });
+            })}>
+              {busy === 'graph' ? 'Syncing…' : 'Sync all decisions now'}
+            </Button>
+          </Inline>
+        ) : null}
+      </Stack>
+
+      <Stack space="space.100">
+        <Heading size="small">Pull request checks (Bitbucket)</Heading>
+        <Text color="color.text.subtle">
+          Install the Precedent for Bitbucket companion app in your workspace, then connect it with the address and key below. Pull requests that add a library your team rejected, or remove one it chose, fail the "Precedent decision check" and get one comment explaining the decision.
+        </Text>
+        {newKey ? (
+          <SectionMessage appearance="warning" title="Copy these now: the key is shown only once">
+            <Stack space="space.100">
+              <Text weight="medium">Address</Text>
+              <Box xcss={tileStyle}>
+                <Text>{newKey.url}</Text>
+              </Box>
+              <Text weight="medium">Key</Text>
+              <Box xcss={tileStyle}>
+                <Text>{newKey.key}</Text>
+              </Box>
+              <Text size="small">In Bitbucket: Workspace settings → Precedent. Paste both, then turn on the merge check under Repository settings → Merge checks.</Text>
+            </Stack>
+          </SectionMessage>
+        ) : null}
+        <Text size="small">{info.prChecks.configured ? `A key is active (created ${formatDate(info.prChecks.createdAt)}).` : 'No key yet.'}</Text>
+        <Inline space="space.100">
+          <Button appearance="primary" isDisabled={!admin || Boolean(busy)} onClick={() => run('key', async () => {
+            const r = await invoke('createPrCheckKey', {});
+            if (r.ok === false) setMsg({ appearance: 'warning', text: (r.problems || ['Not allowed']).join(' ') });
+            else setNewKey({ url: r.url, key: r.key });
+          })}>
+            {info.prChecks.configured ? 'Replace key' : 'Create key'}
+          </Button>
+          {info.prChecks.configured ? (
+            <Button appearance="subtle" isDisabled={!admin || Boolean(busy)} onClick={() => run('revoke', async () => {
+              await invoke('revokePrCheckKey', {});
+              setNewKey(null);
+              setMsg({ appearance: 'information', text: 'Key revoked. Pull request checks pass without asking Precedent until you create a new one.' });
+            })}>
+              Revoke key
+            </Button>
+          ) : null}
+        </Inline>
+        {!admin ? <Text size="small" color="color.text.subtlest">Only Jira administrators can create or revoke the key.</Text> : null}
+      </Stack>
+    </Stack>
+  );
+}
+
 function SetupTab({ data, reload }) {
   const s = data.settings;
   const canManage = data.permissions?.canManage !== false;
@@ -824,6 +1009,10 @@ function SetupTab({ data, reload }) {
   const [relatedDays, setRelatedDays] = useState(String(s.relatedLookbackDays || 90));
   const [relatedLabels, setRelatedLabels] = useState(joinList(s.relatedPageLabels));
   const [excludedSpaces, setExcludedSpaces] = useState(joinList(s.excludedSpaces));
+  const [reviewProject, setReviewProject] = useState(s.reviewTaskProject || '');
+  const [reviewType, setReviewType] = useState(s.reviewTaskType || 'Task');
+  const [reviewDays, setReviewDays] = useState(String(s.reviewLeadDays || 14));
+  const [issueProperty, setIssueProperty] = useState(s.issueProperty !== false);
   const [saved, setSaved] = useState('');
   const [imp, setImp] = useState(null);
   const [busy, setBusy] = useState('');
@@ -945,6 +1134,34 @@ function SetupTab({ data, reload }) {
           </Stack>
         </Inline>
 
+        <Heading size="xsmall">Review reminders</Heading>
+        <Text size="small" color="color.text.subtlest">
+          When a decision's review date is near, Precedent opens one Jira task in this project, assigned to the decision's owner, with what was decided and why. Leave the project empty to turn this off.
+        </Text>
+        <Inline space="space.150" grow="fill">
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="review-project">Project key for review tasks</Label>
+            <Textfield id="review-project" value={reviewProject} onChange={(e) => setReviewProject(e.target.value)} placeholder="ARCH" />
+          </Stack>
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="review-type">Issue type</Label>
+            <Textfield id="review-type" value={reviewType} onChange={(e) => setReviewType(e.target.value)} placeholder="Task" />
+          </Stack>
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="review-days">Open it this many days before</Label>
+            <Textfield id="review-days" type="number" value={reviewDays} onChange={(e) => setReviewDays(e.target.value)} />
+          </Stack>
+        </Inline>
+
+        <Heading size="xsmall">Jira filters and Automation</Heading>
+        <Inline space="space.100" alignBlock="center">
+          <Toggle id="issue-property" isChecked={issueProperty} onChange={() => setIssueProperty(!issueProperty)} />
+          <Label labelFor="issue-property">Save each issue's verdict where JQL and Jira Automation can read it</Label>
+        </Inline>
+        <Text size="small" color="color.text.subtlest">
+          For example: precedentVerdict = conflict, precedentDecisions ~ "DEC-3", precedentChangedAt &gt;= -1d. Ready-made Automation rules are in automation/README.md in the app's repository.
+        </Text>
+
         <Inline space="space.100" alignBlock="center">
           <Button
             isDisabled={!canManage}
@@ -961,6 +1178,10 @@ function SetupTab({ data, reload }) {
                 relatedLookbackDays: Number(relatedDays),
                 relatedPageLabels: relatedLabels,
                 excludedSpaces,
+                reviewTaskProject: reviewProject,
+                reviewTaskType: reviewType,
+                reviewLeadDays: Number(reviewDays),
+                issueProperty,
               };
               if (governance.value !== s.governanceMode) patch.governanceMode = governance.value;
               const res = await invoke('saveSettings', patch);
@@ -975,10 +1196,12 @@ function SetupTab({ data, reload }) {
         </Inline>
       </Stack>
 
+      <IntegrationsSection data={data} reload={reload} />
+
       <Stack space="space.100">
         <Heading size="small">Use your decisions from coding agents (MCP)</Heading>
         <Text color="color.text.subtle">
-          Precedent exposes search-decisions, get-decision, check-against-decisions, record-decision and list-conflicts as MCP tools. After an admin enables external tools for this app (Atlassian Administration → Apps → Connected apps), add it to Claude Code, Cursor or any MCP client:
+          Precedent exposes search-decisions, get-decision, check-against-decisions, record-decision, list-conflicts, find-past-fixes and find-related-work as MCP tools. After an admin enables external tools for this app (Atlassian Administration → Apps → Connected apps), add it to Claude Code, Cursor or any MCP client:
         </Text>
         <Box xcss={tileStyle}>
           <Text>{`claude mcp add --transport http precedent https://mcp.atlassian.com/forge/${data.appId || '<app-id>'}`}</Text>
@@ -1066,7 +1289,7 @@ function App() {
           <StatTile label="Active decisions" value={stats.active} hint={`${stats.superseded} superseded`} />
           <StatTile label="Open conflicts" value={stats.openConflicts} hint={`${stats.checked} items checked`} />
           <StatTile label="Awaiting review" value={stats.proposed} hint="proposed decisions" />
-          <StatTile label="Past review date" value={stats.reviewDue} hint="time to revisit" />
+          <StatTile label="Past review date" value={stats.reviewDue} hint={stats.reviewSoon ? `${stats.reviewSoon} more due soon` : 'time to revisit'} />
         </Inline>
       )}
 

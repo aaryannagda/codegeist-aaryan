@@ -57,6 +57,7 @@ export function toIssue(raw, base = '') {
     components: (f.components || []).map((c) => c.name),
     issueType: f.issuetype?.name || '',
     project: f.project?.key || '',
+    projectId: f.project?.id ? String(f.project.id) : '',
     projectName: f.project?.name || '',
     status: f.status?.name || '',
     statusCategory: f.status?.statusCategory?.key || '',
@@ -158,6 +159,42 @@ export async function addIssueComment(key, adfBody, { asUser = false } = {}) {
       body: JSON.stringify({ body: adfBody }),
     }),
     `comment on ${key}`
+  );
+}
+
+/**
+ * Write an issue entity property (as the app). Precedent keeps its verdict in the `precedent`
+ * property, which the jira:entityProperty module indexes for JQL and Jira Automation.
+ */
+export async function setIssueProperty(issueIdOrKey, propertyKey, value) {
+  return json(
+    await api.asApp().requestJira(route`/rest/api/3/issue/${issueIdOrKey}/properties/${propertyKey}`, {
+      method: 'PUT',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(value),
+    }),
+    `set property ${propertyKey} on ${issueIdOrKey}`
+  );
+}
+
+/** Issue types a project accepts, for creating review tasks: [{id, name, subtask}]. */
+export async function projectIssueTypes(projectKey) {
+  const res = await json(await api.asApp().requestJira(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes`), `issue types of ${projectKey}`);
+  return (res?.issueTypes || res?.values || []).map((t) => ({ id: String(t.id), name: t.name, subtask: Boolean(t.subtask) }));
+}
+
+/**
+ * Create a Jira issue as the app.
+ * @returns {Promise<{id: string, key: string}>}
+ */
+export async function createIssue(fields) {
+  return json(
+    await api.asApp().requestJira(route`/rest/api/3/issue`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+    }),
+    'create issue'
   );
 }
 
@@ -309,6 +346,7 @@ export async function searchConfluence(cql, { max = 25, asUser = false } = {}) {
       id: String(r.content.id),
       title: r.content.title || r.title || '',
       spaceKey: r.content.space?.key || '',
+      spaceId: r.content.space?.id ? String(r.content.space.id) : '',
       spaceName: r.content.space?.name || r.resultGlobalContainer?.title || '',
       url: r.url ? `${base}${r.url}` : r.content._links?.webui ? `${base}${r.content._links.webui}` : '',
       excerpt: String(r.excerpt || '').replace(/@@@(?:end)?hl@@@/g, '').replace(/\s+/g, ' ').trim(),

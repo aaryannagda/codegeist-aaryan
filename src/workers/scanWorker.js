@@ -9,6 +9,15 @@ import { getPage, searchIssuesPage, searchPagesPage } from '../services/atlassia
 import { ingestPage } from '../services/ingest.js';
 import { BATCH, getJob, pushBatch, saveJob } from '../services/jobs.js';
 import { logActivity } from '../store/index.js';
+import { syncAllDecisions } from '../services/graphConnector.js';
+
+/** Teamwork Graph full sync, queued when an admin connects Precedent (setObjects takes 100 at a time). */
+async function graphSyncBatch(job) {
+  const res = await syncAllDecisions({ full: true });
+  job.scanned = res.sent;
+  job.errors = res.rejected;
+  return null;
+}
 
 async function backlogBatch(job, body) {
   const page = await searchIssuesPage(body.jql, { max: BATCH, nextPageToken: body.cursor || undefined });
@@ -63,7 +72,8 @@ export async function scanWorker(event) {
   job.status = 'running';
   let next;
   try {
-    next = body.kind === 'confluence' ? await confluenceBatch(job, body) : await backlogBatch(job, body);
+    if (body.kind === 'graph-sync') next = await graphSyncBatch(job);
+    else next = body.kind === 'confluence' ? await confluenceBatch(job, body) : await backlogBatch(job, body);
   } catch (e) {
     if (e.status === 429) {
       // the same batch again once Atlassian lets us; the checks are idempotent
@@ -88,6 +98,7 @@ export async function scanWorker(event) {
   job.status = 'done';
   job.finishedAt = new Date().toISOString();
   await saveJob(job);
-  if (job.kind === 'backlog') await logActivity({ type: 'backlog-scanned', count: job.scanned, conflicts: job.conflicts, by: job.startedBy || null });
+  if (job.kind === 'graph-sync') await logActivity({ type: 'graph-synced', count: job.scanned, rejected: job.errors });
+  else if (job.kind === 'backlog') await logActivity({ type: 'backlog-scanned', count: job.scanned, conflicts: job.conflicts, by: job.startedBy || null });
   else await logActivity({ type: 'confluence-imported', count: job.scanned, created: job.created, updated: job.updated, by: job.startedBy || null });
 }

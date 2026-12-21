@@ -12,3 +12,6 @@ export {
   findPastFixesAction,
   findRelatedWorkAction,
 } from './actions.js';
+// v3: Teamwork Graph connector and the Bitbucket pull request check web trigger
+export { onConnectionChange as onGraphConnectionChange } from './services/graphConnector.js';
+export { handlePrCheck as prCheckWebtrigger } from './services/prChecks.js';

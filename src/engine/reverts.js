@@ -3,6 +3,7 @@
 //      rollback wording in a hand-written PR only *suggests* it
 //   2. the bug's status history: Done, then reopened
 //   3. issue links: a later bug "is caused by" or is a "regression of" this one
+//   4. deployments of the fix (Teamwork Graph): a deployment that was rolled back
 // When none fires the answer is "No revert detected", never "the fix held": absence of a
 // signal is not proof.
 
@@ -12,6 +13,7 @@ const REGRESSION_LINK_RE = /\b(?:caused by|causes|regression|regressed|broke|bre
 
 export const OUTCOME_LABELS = {
   reverted: 'Fix was reverted',
+  rolled_back: 'Fix deployment was rolled back',
   reopened: 'Reopened after it was fixed',
   regressed: 'A later bug traces back to it',
   possible_revert: 'A pull request may have rolled it back',
@@ -59,10 +61,10 @@ export function regressionLinks(links) {
 
 /**
  * What happened after a past bug was fixed, strongest signal first.
- * @param {{prs?: {title: string, url?: string, status?: string}[], transitions?: object[], categories?: object, links?: object[]}} signals
- * @returns {{state: keyof OUTCOME_LABELS, label: string, evidence: string[], revertPrs: object[]}}
+ * @param {{prs?: {title: string, url?: string, status?: string}[], transitions?: object[], categories?: object, links?: object[], deployments?: {state?: string, environment?: string, environmentType?: string, at?: string}[]}} signals
+ * @returns {{state: keyof OUTCOME_LABELS, label: string, evidence: string[], revertPrs: object[], shipped: {environment: string, at: string} | null}}
  */
-export function fixOutcome({ prs = [], transitions = [], categories = {}, links = [] } = {}) {
+export function fixOutcome({ prs = [], transitions = [], categories = {}, links = [], deployments = [] } = {}) {
   const fixTitles = prs.filter((p) => !REVERT_TITLE_RE.test(p.title || '') && !ROLLBACK_RE.test(p.title || '')).map((p) => p.title);
   const revertPrs = [];
   let possible = false;
@@ -75,17 +77,34 @@ export function fixOutcome({ prs = [], transitions = [], categories = {}, links 
     }
   }
   const reopen = lastReopen(transitions, categories);
+  const rolledBack = (deployments || []).filter((d) => String(d.state || '').toUpperCase() === 'ROLLED_BACK');
   const regressions = regressionLinks(links);
   const evidence = [];
   let state = 'no_revert_detected';
   if (revertPrs.some((p) => p.kind === 'reverted')) {
     state = 'reverted';
     evidence.push(...revertPrs.filter((p) => p.kind === 'reverted').map((p) => `Pull request “${p.title}”`));
-  } else if (reopen) state = 'reopened';
+  } else if (rolledBack.length) state = 'rolled_back';
+  else if (reopen) state = 'reopened';
   else if (regressions.length) state = 'regressed';
   else if (possible) state = 'possible_revert';
+  if (rolledBack.length) evidence.push(...rolledBack.map((d) => `Deployment to ${d.environment || 'an environment'} rolled back${d.at ? ` ${String(d.at).slice(0, 10)}` : ''}`));
   if (reopen) evidence.push(`Reopened ${String(reopen.at).slice(0, 10)} (${reopen.from} → ${reopen.to})`);
   if (regressions.length) evidence.push(...regressions.map((r) => `${r.label}: ${r.key}`));
   if (state === 'possible_revert') evidence.push(...revertPrs.map((p) => `Pull request “${p.title}”`));
-  return { state, label: OUTCOME_LABELS[state], evidence, revertPrs };
+  return { state, label: OUTCOME_LABELS[state], evidence, revertPrs, shipped: lastProductionDeployment(deployments) };
 }
+
+/**
+ * The last successful production deployment, for "the fix shipped on ...". Not proof it held.
+ * @param {{state?: string, environment?: string, environmentType?: string, at?: string}[]} deployments
+ */
+export function lastProductionDeployment(deployments) {
+  const ok = (deployments || [])
+    .filter((d) => String(d.state || '').toUpperCase() === 'SUCCESSFUL' && String(d.environmentType || '').toUpperCase() === 'PRODUCTION')
+    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  return ok.length ? { environment: ok[0].environment || 'production', at: ok[0].at || null } : null;
+}
+
+/** Outcome states that mean the fix did not hold. */
+export const DID_NOT_HOLD = new Set(['reverted', 'rolled_back', 'reopened']);

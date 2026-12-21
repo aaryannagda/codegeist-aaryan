@@ -10,6 +10,8 @@ import { pastFixesForText, pastFixesView } from './services/pastFixes.js';
 import { relatedWorkForText, relatedWorkView } from './services/relatedWork.js';
 import { saveDecision } from './store/index.js';
 import { ingestPage } from './services/ingest.js';
+import { dueForReview, reviewState } from './engine/reviews.js';
+import { DID_NOT_HOLD } from './engine/reverts.js';
 
 const accountOf = (payload, context) => payload?.context?.accountId || context?.principal?.accountId || null;
 const issueKeyFromContext = (payload) => payload?.context?.jira?.issueKey || null;
@@ -26,6 +28,7 @@ function brief(d) {
     tags: d.tags || [],
     decidedAt: d.decidedAt || null,
     reviewBy: d.reviewBy || null,
+    review: reviewState(d),
     supersededBy: d.supersededBy || null,
     source: d.source?.url || null,
   };
@@ -54,8 +57,13 @@ function findingOut(f, byId = new Map()) {
     cue: f.signal?.cue || null,
     chosenOption: d?.chosen || null,
     rejectedOption: f.signal && REJECTED_SIDE.has(f.signal.kind) ? f.signal.option : null,
-    rejectionReason: f.signal?.reason || null,
+    rejectionReason: f.signal?.matchQuality !== 'ai' ? f.signal?.reason || null : null,
     matchQuality: f.signal?.matchQuality || null,
+    // stage 2: no option was named; the model quoted both texts and Precedent verified the quotes
+    aiSecondOpinion:
+      f.signal?.matchQuality === 'ai'
+        ? { workQuote: f.signal.quote?.text || null, decisionQuote: f.signal.decisionQuote?.text || null, reason: f.signal.reason || null, model: f.signal.model || null }
+        : null,
     // Precedent guessed at a misspelling: confirm the name before acting on it
     readAs: f.signal?.fuzzy ? { written: f.signal.matchedText || null, option: f.signal.option } : null,
     evidence: f.snippet || null,
@@ -100,6 +108,14 @@ function summarize(findings) {
 }
 
 export async function searchDecisionsAction(payload) {
+  // "review" (or "due"): decisions whose review date has passed or is within two weeks
+  if (/^(review|due|review-due)$/i.test(String(payload.status || '').trim())) {
+    const due = dueForReview(await listDecisions());
+    return {
+      summary: due.length ? `${due.length} decision(s) due for review: ${due.map((r) => `${r.decision.id} (${r.state === 'overdue' ? `overdue since ${r.reviewBy}` : `due ${r.reviewBy}`})`).join(', ')}.` : 'No decision is due for review.',
+      decisions: due.slice(0, 25).map((r) => brief(r.decision)),
+    };
+  }
   const rows = await searchDecisions({ query: payload.query || '', status: payload.status || '', tag: payload.tag || '' });
   const limited = rows.slice(0, Math.min(Number(payload.limit) || 10, 25));
   const out = {
@@ -235,7 +251,7 @@ export async function importPageAction(payload) {
 
 /** One instruction for coding agents about past fixes. */
 function pastFixInstruction(matches) {
-  if (matches.some((m) => m.likely && (m.outcome?.state === 'reverted' || m.outcome?.state === 'possible_revert'))) return 'INSPECT_REVERT_BEFORE_REAPPLYING';
+  if (matches.some((m) => m.likely && ['reverted', 'rolled_back', 'possible_revert'].includes(m.outcome?.state))) return 'INSPECT_REVERT_BEFORE_REAPPLYING';
   if (matches.some((m) => m.likely && m.outcome?.state === 'reopened')) return 'READ_WHY_THE_FIX_DID_NOT_HOLD';
   if (matches.some((m) => m.likely)) return 'READ_PAST_FIX_FIRST';
   return 'PROCEED';
@@ -256,6 +272,8 @@ function pastFixOut(m) {
     evidence: m.outcome?.evidence || [],
     pullRequests: (m.outcome?.prs || []).map((p) => ({ title: p.title, url: p.url || null, status: p.status || null })),
     revertPullRequests: (m.outcome?.revertPrs || []).map((p) => ({ title: p.title, url: p.url || null, kind: p.kind })),
+    deployment: m.outcome?.deployment?.text || null,
+    shippedToProduction: m.outcome?.shipped?.at || null,
   };
 }
 
@@ -268,7 +286,7 @@ export async function findPastFixesAction(payload, context) {
   else return { summary: 'Describe the bug or give me an issue key.', agentInstruction: 'PROCEED', matches: [] };
   const matches = res.matches.map(pastFixOut);
   const likely = matches.filter((m) => m.likelySameBug);
-  const reverted = likely.filter((m) => m.outcome === 'reverted' || m.outcome === 'reopened');
+  const reverted = likely.filter((m) => DID_NOT_HOLD.has(m.outcome));
   let summary = 'No resolved bug looks like this one.';
   if (likely.length) summary = `Looks like ${likely.map((m) => `${m.key} (${m.summary})`).join(', ')}, fixed before.`;
   else if (matches.length) summary = `Similar resolved bugs: ${matches.map((m) => m.key).join(', ')}.`;
@@ -303,6 +321,8 @@ export async function findRelatedWorkAction(payload, context) {
     owner: m.owner?.name || null,
     progress: m.progress ? `${m.progress.done}/${m.progress.total} child issues done` : null,
     pullRequests: m.pullRequests ?? null,
+    goals: (m.goals || []).map((g) => `${g.name}${g.state ? ` (${g.state.toLowerCase().replace(/_/g, ' ')})` : ''}`),
+    deployment: m.deployment?.text || null,
     score: m.score,
     reasons: m.reasons,
   }));

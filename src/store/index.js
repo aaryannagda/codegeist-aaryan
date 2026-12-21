@@ -16,9 +16,16 @@
 //   meta:counter              last DEC number (a hint; seq slots are the truth)
 //   meta:settings             app settings
 //   meta:site                 cached site base URL
+//   meta:graph                Teamwork Graph connection {connectionId, connectedAt, lastSync}
+//   meta:aiUsage              AI second opinions this month {month, calls, inputTokens, outputTokens}
+//   ai:<hash>:<DEC-n>         a validated AI second opinion for one text and decision (30-day TTL)
+//   prop:<issueId>            the `precedent` issue property as last written (skip unchanged writes)
+//   review:<DEC-n>:<date>     the review task opened for one review date: {issueKey}
+//   secret pr-check-key       hash of the key the Bitbucket companion app sends (KVS secret)
 //   log:<ts>:<rand>           activity feed (30-day TTL)
 
 import { kvs, MetadataField, WhereConditions } from '@forge/kvs';
+import { assertDecisionRecord, readDecision } from '../contracts/index.ts';
 
 const PAGE = 100;
 export const INDEX_SHARD_BYTES = 180 * 1024;
@@ -88,22 +95,44 @@ export async function nextDecisionId() {
 
 export async function getDecision(id) {
   if (!id) return null;
-  return (await kvs.get(`decision:${String(id).toUpperCase()}`)) || null;
+  const raw = await kvs.get(`decision:${String(id).toUpperCase()}`);
+  return raw ? readDecision(raw) : null;
 }
 
 export async function listDecisions() {
   const rows = await listByPrefix('decision:');
-  return rows.map((r) => r.value).sort((a, b) => decisionNumber(b.id) - decisionNumber(a.id));
+  return rows
+    .map((r) => readDecision(r.value))
+    .filter(Boolean)
+    .sort((a, b) => decisionNumber(b.id) - decisionNumber(a.id));
 }
 
 export function decisionNumber(id) {
   return Number(String(id || '').replace(/\D/g, '')) || 0;
 }
 
+// Listeners told about every saved or deleted decision (the Teamwork Graph connector). They run
+// after the write has committed and can never fail it.
+const ledgerListeners = [];
+
+export function onLedgerChange(fn) {
+  if (!ledgerListeners.includes(fn)) ledgerListeners.push(fn);
+}
+
+async function notifyLedger(saved, deletedIds) {
+  for (const fn of ledgerListeners) {
+    try {
+      await fn(saved, deletedIds);
+    } catch (e) {
+      console.warn('ledger listener failed', e.message);
+    }
+  }
+}
+
 async function prepare(decision, now) {
   const record = { ...decision, updatedAt: now, createdAt: decision.createdAt || now };
   if (!record.id) record.id = await nextDecisionId();
-  return stripUndefined(record);
+  return assertDecisionRecord(stripUndefined(record));
 }
 
 /**
@@ -123,6 +152,7 @@ export async function saveDecisions(decisions) {
   }
   tx.set('meta:ledger', { version: newVersion(), updatedAt: now });
   await tx.execute();
+  await notifyLedger(records, []);
   return records;
 }
 
@@ -137,6 +167,7 @@ export async function deleteDecision(id) {
   if (d.source?.key) tx.delete(`source:${d.source.key}`);
   tx.set('meta:ledger', { version: newVersion(), updatedAt: new Date().toISOString() });
   await tx.execute();
+  await notifyLedger([], [d.id]);
   return true;
 }
 
@@ -297,6 +328,15 @@ export const DEFAULT_SETTINGS = {
   relatedLookbackDays: 90,
   relatedPageLabels: ['plan', 'rfc', 'proposal'],
   excludedSpaces: [],
+  // Stage-2 AI second opinion (Forge LLMs, billable): off until an admin turns it on
+  aiSecondOpinion: false,
+  aiModel: 'claude-opus-5-5',
+  // review-by reminders: one Jira task per decision due for review, in this project ('' = off)
+  reviewTaskProject: '',
+  reviewTaskType: 'Task',
+  reviewLeadDays: 14,
+  // write each issue's verdict to the `precedent` issue property (JQL: precedentVerdict = conflict)
+  issueProperty: true,
 };
 
 export async function getSettings() {
@@ -359,6 +399,20 @@ export async function setFlag(key, value = true) {
 
 export async function getKey(key) {
   return kvs.get(key);
+}
+
+// ---------------------------------------------------------------- secrets (encrypted KVS)
+
+export async function getSecretValue(key) {
+  return (await kvs.getSecret(key)) || null;
+}
+
+export async function setSecretValue(key, value) {
+  await kvs.setSecret(key, value);
+}
+
+export async function deleteSecretValue(key) {
+  await kvs.deleteSecret(key);
 }
 
 // ---------------------------------------------------------------- activity log

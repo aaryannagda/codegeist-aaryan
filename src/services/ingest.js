@@ -5,6 +5,7 @@ import { extractDecisionsFromPage } from '../engine/adf.js';
 import { getDecision, listDecisions, saveDecision } from '../store/index.js';
 import { findLabelledPages, findRecentPages, getPage } from './atlassian.js';
 import { upsertFromSource } from './decisions.js';
+import { validExtractedDecisions } from '../contracts/index.ts';
 
 const NOISE_LABELS = new Set(['adr', 'decision', 'decisions', 'architecture-decision', 'decision-record']);
 
@@ -20,7 +21,10 @@ function tagsFor(page, extracted) {
 export async function ingestPage(pageId, { page: prefetched } = {}) {
   const page = prefetched || (await getPage(pageId));
   if (!page?.doc) return { pageId, title: page?.title || '', decisions: [] };
-  const extracted = extractDecisionsFromPage(page.doc, { title: page.title, labels: page.labels });
+  // the ADF boundary: only well-formed decisions reach the ledger (an item without an id gets one by position)
+  const { valid: extracted } = validExtractedDecisions(
+    extractDecisionsFromPage(page.doc, { title: page.title, labels: page.labels }).map((d, i) => ({ ...d, key: d.key || `item-${i}` }))
+  );
   const results = [];
   for (const d of extracted) {
     const sourceKey = `conf:${page.id}:${d.key}`;

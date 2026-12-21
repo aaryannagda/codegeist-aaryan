@@ -12,3 +12,4 @@ docs/demo-script.md
 docs/architecture.html
 docs/screenshots/*
 !docs/screenshots/03-issue-conflict.jpg
+.tsout/

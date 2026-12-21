@@ -64,6 +64,8 @@ export function normalizeDecisionInput(input = {}) {
     tags: cleanTags(input.tags),
     status: STATUSES.includes(String(input.status || '').toLowerCase()) ? String(input.status).toLowerCase() : 'active',
     owner: input.owner ? String(input.owner).trim() : undefined,
+    // the Atlassian account the review task is assigned to (picked in the ledger form)
+    ownerAccountId: /^[\w:-]{6,128}$/.test(String(input.ownerAccountId || '')) ? String(input.ownerAccountId) : undefined,
     decidedAt: input.decidedAt || new Date().toISOString().slice(0, 10),
     reviewBy: input.reviewBy || undefined,
     scope: normalizeScope(input.scope),
@@ -164,6 +166,7 @@ export async function upsertFromSource(sourceKey, input) {
         supersededBy: existing.supersededBy,
         scope: record.scope ?? existing.scope,
         owner: record.owner ?? existing.owner,
+        ownerAccountId: record.ownerAccountId ?? existing.ownerAccountId,
       });
       return { decision: saved, changed: true, updated: true };
     }

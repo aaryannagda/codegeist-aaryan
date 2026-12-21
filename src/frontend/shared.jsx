@@ -101,6 +101,7 @@ export function FindingCard({ finding, people, actions, compact }) {
           <Text weight="bold">{finding.decisionId}</Text>
           {d.status && d.status !== 'active' ? <StatusLozenge status={d.status} /> : null}
           {finding.reviewDue ? <Lozenge appearance="moved">Review due</Lozenge> : null}
+          {finding.signal?.matchQuality === 'ai' ? <Lozenge appearance="new">AI second opinion</Lozenge> : null}
           {ack ? <Lozenge appearance="default">Marked intentional</Lozenge> : null}
         </Inline>
         <Text weight="medium">{finding.decisionTitle}</Text>

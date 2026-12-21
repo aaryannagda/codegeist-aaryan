@@ -161,7 +161,7 @@ function App() {
     );
   }
 
-  const { check, prs, people, issueKey } = view;
+  const { check, prs, people, issueKey, goals = [] } = view;
   const findings = check.findings || [];
   const open = findings.filter((f) => (f.verdict === 'conflict' || f.verdict === 'possible') && !f.acknowledged);
   const acknowledged = findings.filter((f) => f.acknowledged);
@@ -246,6 +246,21 @@ function App() {
             </Inline>
           ))}
           <Text size="small" color="color.text.subtlest">From Teamwork Graph. Review these before they merge.</Text>
+        </Stack>
+      ) : null}
+
+      {open.length && goals.length ? (
+        <Stack space="space.075">
+          <Text weight="bold">Goals this work serves</Text>
+          {goals.map((g) => (
+            <Inline space="space.100" alignBlock="center" key={g.id || g.name}>
+              {g.state ? <Lozenge appearance={g.atRisk ? 'moved' : 'success'}>{g.state.toLowerCase().replace(/_/g, ' ')}</Lozenge> : null}
+              {g.url ? <Link href={g.url} openNewTab>{g.name}</Link> : <Text>{g.name}</Text>}
+            </Inline>
+          ))}
+          <Text size="small" color="color.text.subtlest">
+            {goals.some((g) => g.atRisk) ? 'A goal is at risk: settle the conflict early rather than rework it later. ' : ''}From Teamwork Graph.
+          </Text>
         </Stack>
       ) : null}
 

@@ -8,6 +8,37 @@ const comments = [];
 const commentUpdates = [];
 const issues = new Map();
 const pages = new Map();
+const secrets = new Map();
+
+// @forge/llm: the reply is set per test; every request is kept
+const llmCalls = [];
+let llmReply = null;
+vi.mock('@forge/llm', () => ({
+  chat: async (req) => {
+    llmCalls.push(req);
+    const text = typeof llmReply === 'function' ? llmReply(req) : llmReply;
+    if (text instanceof Error) throw text;
+    return { choices: [{ message: { role: 'assistant', content: text ?? '{"verdict":"unrelated","reason":"n/a"}' } }], usage: { input_tokens: 120, output_tokens: 30 } };
+  },
+}));
+
+// @forge/teamwork-graph: an in-memory graph
+const graphObjects = new Map();
+const graphCalls = [];
+vi.mock('@forge/teamwork-graph', () => ({
+  graph: {
+    setObjects: async (req) => {
+      graphCalls.push(['set', req]);
+      for (const o of req.objects) graphObjects.set(o.id, o);
+      return { success: true, results: { accepted: req.objects.map((o) => ({ entityType: 'atlassian:document', entityId: { id: o.id } })) } };
+    },
+    deleteObjectsByExternalId: async (req) => {
+      graphCalls.push(['delete', req]);
+      for (const id of req.externalIds) graphObjects.delete(id);
+      return { success: true };
+    },
+  },
+}));
 
 vi.mock('@forge/kvs', () => ({
   WhereConditions: { beginsWith: (value) => ({ condition: 'BEGINS_WITH', value }) },
@@ -22,6 +53,9 @@ vi.mock('@forge/kvs', () => ({
       store.set(k, structuredClone(v));
     },
     delete: async (k) => void store.delete(k),
+    getSecret: async (k) => structuredClone(secrets.get(k)),
+    setSecret: async (k, v) => void secrets.set(k, structuredClone(v)),
+    deleteSecret: async (k) => void secrets.delete(k),
     transact: () => {
       const ops = [];
       const tx = {
@@ -88,6 +122,13 @@ const hiddenFromUser = new Set();
 const prsByIssueId = new Map();
 let twgFails = false;
 const createdLinks = [];
+const issueProperties = new Map();
+const propertyWrites = [];
+const createdIssues = [];
+const teamsBySpace = new Map();
+const goalsByIssueId = new Map();
+const goalUpdates = new Map();
+const devByIssueId = new Map();
 
 // A tiny JQL evaluator for the clauses Precedent writes.
 function splitTop(jql, sep) {
@@ -142,6 +183,19 @@ function runJql(jql) {
 }
 
 async function jira(path, opts = {}, asUser = false) {
+  let p = /^\/rest\/api\/3\/issue\/([\w-]+)\/properties\/([\w.-]+)/.exec(path);
+  if (p && opts.method === 'PUT') {
+    propertyWrites.push({ issue: p[1], key: p[2], value: JSON.parse(opts.body) });
+    issueProperties.set(`${p[1]}:${p[2]}`, JSON.parse(opts.body));
+    return response(null, 204);
+  }
+  if (/^\/rest\/api\/3\/issue\/createmeta\/[\w-]+\/issuetypes/.test(path)) return response({ issueTypes: [{ id: '10002', name: 'Sub-task', subtask: true }, { id: '10001', name: 'Task', subtask: false }] });
+  if (path === '/rest/api/3/issue' && opts.method === 'POST') {
+    const { fields } = JSON.parse(opts.body);
+    const key = `${fields.project.key}-${100 + createdIssues.length}`;
+    createdIssues.push({ key, fields });
+    return response({ id: String(90000 + createdIssues.length), key }, 201);
+  }
   if (path.startsWith('/rest/api/3/status')) return response([{ id: '1', name: 'To Do', statusCategory: { key: 'new' } }, { id: '3', name: 'Done', statusCategory: { key: 'done' } }, { id: '4', name: 'Reopened', statusCategory: { key: 'new' } }]);
   if (path.startsWith('/rest/api/3/field')) return response([{ id: 'customfield_10001', name: 'Team', custom: true, schema: { custom: 'com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team' } }]);
   if (path.startsWith('/rest/api/3/issueLink')) {
@@ -218,13 +272,30 @@ vi.mock('@forge/api', () => {
         return response({ data: { jiraWorkItemLinkedExternalPullRequests: { edges: prs.map((p) => ({ node: { __typename: 'ExternalPullRequest', ...p } })) } } });
       }
       if (query.includes('jiraWorkItemHierarchy')) return response({ data: { jiraWorkItemHierarchy: { edges: [] } } });
+      const edges = (items, typename) => ({ edges: items.map((n) => ({ node: { __typename: typename, ...n } })) });
+      if (query.includes('atlassianTeamsBySpace')) return response({ data: { atlassianTeamsBySpace: edges(teamsBySpace.get(variables.id) || [], 'AtlassianTeam') } });
+      if (query.includes('jiraWorkItemGoals')) return response({ data: { jiraWorkItemGoals: edges(goalsByIssueId.get(String(variables.id).split('/').pop()) || [], 'AtlassianGoal') } });
+      if (query.includes('atlassianGoalUpdates')) {
+        const data = {};
+        for (const [name, goalId] of Object.entries(variables)) data[`u${name.slice(1)}`] = edges(goalUpdates.get(goalId) || [], 'AtlassianGoalUpdate');
+        return response({ data });
+      }
+      if (query.includes('jiraWorkItemDevelopmentArtifacts')) {
+        const deps = devByIssueId.get(String(variables.id).split('/').pop()) || [];
+        return response({ data: { jiraWorkItemDevelopmentArtifacts: edges(deps, 'ExternalDeployment') } });
+      }
       return response({ data: { owners: { edges: [{ node: { __typename: 'AtlassianUser', accountId: 'u1', name: 'Priya Shah' } }] }, contributors: { edges: [] } } });
     },
   });
   const app = make(false);
   const user = make(true);
   const route = (strings, ...values) => strings.reduce((acc, s, i) => acc + s + (i < values.length ? String(values[i]) : ''), '');
-  return { default: { asApp: () => app, asUser: () => user }, route, getAppContext: () => ({ appAri: 'ari:cloud:ecosystem::app/abc-123' }) };
+  return {
+    default: { asApp: () => app, asUser: () => user },
+    route,
+    getAppContext: () => ({ appAri: 'ari:cloud:ecosystem::app/abc-123', environmentAri: 'ari:cloud:ecosystem::environment/abc-123/env-9' }),
+    webTrigger: { getUrl: async (key) => `https://abc123.hello.atlassian-dev.net/x1/${key}-token` },
+  };
 });
 
 vi.mock('@forge/resolver', () => ({
@@ -259,7 +330,7 @@ function addIssue(key, summary, description, extra = {}) {
       labels: extra.labels || [],
       components: (extra.components || []).map((name) => ({ name })),
       issuetype: { name: extra.type || 'Story' },
-      project: { key: key.split('-')[0], name: `${key.split('-')[0]} project` },
+      project: { id: `${key.split('-')[0]}-id`, key: key.split('-')[0], name: `${key.split('-')[0]} project` },
       status: done ? { id: '3', name: 'Done', statusCategory: { key: 'done' } } : { id: '1', name: 'To Do', statusCategory: { key: 'new' } },
       created: extra.created || '2026-12-01T10:00:00.000+0000',
       updated: extra.updated || '2026-12-01T10:00:00.000+0000',
@@ -291,6 +362,18 @@ beforeEach(() => {
   queued.length = 0;
   rateLimitSearchOnce = false;
   rejectIssueType = null;
+  secrets.clear();
+  llmCalls.length = 0;
+  llmReply = null;
+  graphObjects.clear();
+  graphCalls.length = 0;
+  issueProperties.clear();
+  propertyWrites.length = 0;
+  createdIssues.length = 0;
+  teamsBySpace.clear();
+  goalsByIssueId.clear();
+  goalUpdates.clear();
+  devByIssueId.clear();
   resetConfluenceProbe();
   resetPermissionCache();
 });
@@ -888,5 +971,257 @@ describe('Phase 4: queued scans and the Repeats & overlaps view', () => {
     hiddenFromUser.add('FIN-50');
     res = await call('getRepeatsAndOverlaps');
     expect(res.rows.map((r) => r.type)).toEqual(['repeat']);
+  });
+});
+
+describe('Phase 5: v3 integrations', () => {
+  const FRIDAY = {
+    title: 'No production deploys on Fridays',
+    statement: 'Production deploys happen Monday to Thursday only.',
+    chosen: 'Monday to Thursday release windows',
+    rejected: 'Friday deploys - weekend incidents with nobody on call',
+    rationale: 'Friday deploys left incidents running over the weekend with nobody on call',
+    tags: 'deploys, release, production',
+  };
+
+  it('asks the AI second opinion only when an admin turned it on, and trusts only verified quotes', async () => {
+    const created = await call('createDecision', FRIDAY);
+    const id = created.decision.id;
+    addIssue('PAY-40', 'Ship the payments release to production on Friday evening', 'After the freeze, during the evening.');
+
+    // off by default: the matcher alone, no model call
+    let check = await mod.checkAgainstDecisionsAction({ issueKey: 'PAY-40' }, {});
+    expect(llmCalls).toHaveLength(0);
+    expect(check.findings.find((f) => f.decisionId === id)?.verdict).toBe('related');
+
+    // only admins may switch on a billable feature
+    adminUser = false;
+    expect((await call('saveSettings', { aiSecondOpinion: true })).forbidden).toBe(true);
+    adminUser = true;
+    resetPermissionCache();
+    await call('saveSettings', { aiSecondOpinion: true, aiModel: 'claude-sonnet-5-5' });
+
+    llmReply = JSON.stringify({ verdict: 'contradicts', workQuote: 'to production on Friday evening', decisionQuote: 'No production deploys on Fridays', reason: 'It is a production deploy on a Friday.' });
+    await mod.onIssueEvent({ eventType: 'avi:jira:updated:issue', issue: { key: 'PAY-40' }, changelog: { items: [{ field: 'summary' }] } });
+    expect(llmCalls).toHaveLength(1);
+    expect(llmCalls[0]).toMatchObject({ model: 'claude-sonnet-5-5' });
+    expect('temperature' in llmCalls[0]).toBe(false); // the 5.x models reject it
+    const stored = store.get('check:issue:PAY-40');
+    const f = stored.findings.find((x) => x.decisionId === id);
+    expect(f).toMatchObject({ verdict: 'possible', signal: { kind: 'ai-contradicts', matchQuality: 'ai' } });
+    expect(comments.filter((c) => c.key === 'PAY-40')).toHaveLength(0); // possible never comments
+
+    // agents see the quotes, and the panel lozenge asks for a look
+    check = await mod.checkAgainstDecisionsAction({ issueKey: 'PAY-40' }, {});
+    expect(check.findings[0].aiSecondOpinion).toMatchObject({ workQuote: 'to production on Friday evening', decisionQuote: 'No production deploys on Fridays' });
+    expect((await mod.issueContextStatus({ extension: { issue: { key: 'PAY-40' } } })).status.value.label).toBe('Check decisions');
+
+    // the same text and decision never pay twice
+    await call('recheckIssue', { issueKey: 'PAY-40' });
+    expect(llmCalls).toHaveLength(1);
+    const usage = (await call('getIntegrations')).aiUsage;
+    expect(usage).toMatchObject({ calls: 1, inputTokens: 120, outputTokens: 30 });
+  });
+
+  it('throws away an AI answer whose quote is not in the text', async () => {
+    await call('createDecision', FRIDAY);
+    await call('saveSettings', { aiSecondOpinion: true });
+    llmReply = JSON.stringify({ verdict: 'contradicts', workQuote: 'deploy on a Friday night', decisionQuote: 'No production deploys on Fridays' });
+    const res = await mod.checkAgainstDecisionsAction({ text: 'Ship the payments release to production on Friday evening' }, {});
+    expect(llmCalls).toHaveLength(1);
+    expect(res.findings[0]).toMatchObject({ verdict: 'related', aiSecondOpinion: null });
+    // a model outage leaves the matcher's answer too
+    llmReply = new Error('Forge LLMs unavailable');
+    const again = await mod.checkAgainstDecisionsAction({ text: 'Release checkout to production on Friday afternoon' }, {});
+    expect(again.findings[0].verdict).toBe('related');
+  });
+
+  it('writes the verdict to the precedent issue property only when it changes', async () => {
+    await call('loadSamples');
+    addIssue('MOB-50', 'Add Firebase Auth to the driver app', 'Use Firebase Auth for driver login.');
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'MOB-50' } });
+    const id = issues.get('MOB-50').id;
+    const value = issueProperties.get(`${id}:precedent`);
+    expect(value).toMatchObject({ verdict: 'conflict', conflicts: 1 });
+    expect(value.decisions).toMatch(/DEC-\d+/);
+    expect(value.changedAt).toBeTruthy();
+    await call('recheckIssue', { issueKey: 'MOB-50' });
+    expect(propertyWrites).toHaveLength(1); // unchanged: no write
+    const dec = value.decisions.split(' ')[0];
+    await call('acknowledgeFinding', { kind: 'issue', id: 'MOB-50', decisionId: dec, note: 'spike only' });
+    expect(propertyWrites).toHaveLength(2);
+    expect(issueProperties.get(`${id}:precedent`)).toMatchObject({ acknowledged: dec });
+  });
+
+  it('mirrors the ledger into the Teamwork Graph once an admin connects it', async () => {
+    await call('loadSamples');
+    expect(graphCalls).toHaveLength(0); // not connected: nothing sent
+    const res = await mod.onGraphConnectionChange({ action: 'CREATED', connectionId: 'conn-1', name: 'Precedent' });
+    expect(res.success).toBe(true);
+    // the full sync runs on the queue
+    const job = queued.shift();
+    expect(job.body.kind).toBe('graph-sync');
+    await mod.scanWorker({ body: job.body });
+    expect(graphObjects.size).toBe(9);
+    const doc = graphObjects.get('DEC-1');
+    expect(doc.url).toBe('https://example.atlassian.net/jira/apps/abc-123/env-9#DEC-1');
+    expect(doc['atlassian:document'].content.text).toMatch(/^DEC-1: /);
+    expect(graphCalls[0][1]).toMatchObject({ connectionId: 'conn-1', operationType: 'BACKFILL' });
+
+    // live: new and deleted decisions follow
+    const created = await call('createDecision', { statement: 'Use Kafka instead of RabbitMQ because analytics needs replay' });
+    expect(graphObjects.has(created.decision.id)).toBe(true);
+    await call('deleteDecision', { id: created.decision.id });
+    expect(graphObjects.has(created.decision.id)).toBe(false);
+    expect((await call('getIntegrations')).graph).toMatchObject({ connected: true });
+
+    // the payload may also arrive wrapped
+    await mod.onGraphConnectionChange({ body: { action: 'DELETED', connectionId: 'conn-1' } });
+    const before = graphCalls.length;
+    await call('createDecision', { statement: 'Use Redis instead of Memcached because we need persistence' });
+    expect(graphCalls.length).toBe(before);
+  });
+
+  it('opens one review task per decision coming up for review, assigned to its owner', async () => {
+    const soon = new Date(Date.now() + 5 * 86400e3).toISOString().slice(0, 10);
+    const later = new Date(Date.now() + 200 * 86400e3).toISOString().slice(0, 10);
+    const a = await call('createDecision', { statement: 'Use Kafka instead of RabbitMQ because analytics needs replay', reviewBy: soon, ownerAccountId: 'acc-owner-1', owner: 'Dana Lee' });
+    await call('createDecision', { statement: 'Use Redis instead of Memcached because we need persistence', reviewBy: later });
+
+    // off until a project is picked
+    expect((await call('runReviewRemindersNow')).created).toEqual([]);
+    await call('saveSettings', { reviewTaskProject: 'ops' });
+    const run = await call('runReviewRemindersNow');
+    expect(run.created).toEqual(['OPS-100']);
+    expect(createdIssues[0].fields).toMatchObject({ project: { key: 'OPS' }, issuetype: { id: '10001' }, assignee: { accountId: 'acc-owner-1' }, labels: ['precedent-review'], duedate: soon });
+    expect(createdIssues[0].fields.summary).toBe(`Review decision ${a.decision.id}: ${a.decision.title}`);
+
+    // never twice for the same date, and the ledger shows the task
+    await mod.dailySync();
+    expect(createdIssues).toHaveLength(1);
+    const integ = await call('getIntegrations');
+    expect(integ.reviews).toEqual([expect.objectContaining({ id: a.decision.id, state: 'due-soon', task: 'OPS-100', owner: 'Dana Lee' })]);
+    // agents can ask what is due
+    const due = await mod.searchDecisionsAction({ status: 'review' });
+    expect(due.decisions.map((d) => d.id)).toEqual([a.decision.id]);
+    expect(due.summary).toMatch(/1 decision\(s\) due for review/);
+  });
+
+  it('checks a Bitbucket pull request through the web trigger, with a key only admins can create', async () => {
+    await call('loadSamples');
+    const diff = 'diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1,3 +1,3 @@\n-    "pg": "^8.11.0",\n+    "mongoose": "^8.1.0",\n';
+    const request = (key, body) => ({ method: 'POST', headers: key ? { 'X-Precedent-Key': [key] } : {}, body: JSON.stringify(body) });
+    const pr = { pullRequest: { id: 12, title: 'Store orders as documents', description: 'Moves the orders service to a document store.', url: 'https://bitbucket.org/acme/orders/pull-requests/12' }, repository: { name: 'orders' }, diff };
+
+    expect((await mod.prCheckWebtrigger(request(null, pr))).statusCode).toBe(401);
+    adminUser = false;
+    expect((await call('createPrCheckKey')).forbidden).toBe(true);
+    adminUser = true;
+    resetPermissionCache();
+    const { key, url } = await call('createPrCheckKey');
+    expect(url).toBe('https://abc123.hello.atlassian-dev.net/x1/precedent-pr-check-token');
+    expect(JSON.stringify([...secrets.values()])).not.toContain(key); // only a hash is kept
+
+    expect((await mod.prCheckWebtrigger(request('prc_wrong', pr))).statusCode).toBe(401);
+    expect(JSON.parse((await mod.prCheckWebtrigger(request(key, { ping: true }))).body)).toEqual({ ok: true, service: 'precedent' });
+    const res = await mod.prCheckWebtrigger(request(key, pr));
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['Content-Type']).toEqual(['application/json']);
+    const body = JSON.parse(res.body);
+    expect(body.dependencies.added[0]).toMatchObject({ product: 'MongoDB', packages: ['mongoose'] });
+    expect(body.conflicts[0]).toMatchObject({ verdict: 'conflict', option: 'MongoDB' });
+    expect(body.markdown).toContain(`**${body.conflicts[0].decisionId}:`);
+    expect(body.markdown).toContain('(https://example.atlassian.net/jira/apps/abc-123/env-9)');
+    expect((await call('getIntegrations')).prChecks).toMatchObject({ configured: true });
+
+    expect((await mod.prCheckWebtrigger({ method: 'GET', headers: {}, body: '' })).statusCode).toBe(405);
+    expect((await mod.prCheckWebtrigger({ method: 'POST', headers: { 'x-precedent-key': [key] }, body: 'not json' })).statusCode).toBe(400);
+    await call('revokePrCheckKey');
+    expect((await mod.prCheckWebtrigger(request(key, pr))).statusCode).toBe(401);
+  });
+
+  it('adds team, goals and deployments from the Teamwork Graph to related work and past fixes', async () => {
+    addIssue('FIN-4', 'Multi-currency conversion API for checkout pricing', 'Currency conversion for prices at checkout, daily exchange rates.', { type: 'Epic', assignee: 'Mo Khan' });
+    addIssue('PAY-7', 'Build currency conversion service for invoices', 'Convert invoice totals between currencies using daily rates.', { type: 'Epic' });
+    const finId = issues.get('FIN-4').id;
+    teamsBySpace.set('ari:cloud:jira:cloud-1:project/FIN-id', [{ id: 't-9', displayName: 'Payments Core', profileUrl: 'https://team/9' }]);
+    goalsByIssueId.set(finId, [{ id: 'g-1', key: 'GOAL-3', name: 'Launch in the EU', url: 'https://goals/3', archived: false }]);
+    goalUpdates.set('g-1', [
+      { createdAt: '2026-11-01T00:00:00Z', newState: 'ON_TRACK', newScore: 70 },
+      { createdAt: '2026-12-10T00:00:00Z', newState: 'AT_RISK', newScore: 40 },
+    ]);
+    devByIssueId.set(finId, [{ displayName: 'fx-service #88', state: 'SUCCESSFUL', lastUpdatedAt: '2026-12-15T00:00:00Z', environment: { displayName: 'Production', type: 'PRODUCTION' } }]);
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'PAY-7' } });
+    const view = await call('getRelatedWork', { kind: 'issue', id: 'PAY-7' });
+    const epic = view.matches.find((m) => m.key === 'FIN-4');
+    expect(epic.team).toBe('Payments Core');
+    expect(epic.goals).toEqual([{ name: 'Launch in the EU', key: 'GOAL-3', url: 'https://goals/3', state: 'AT_RISK', atRisk: true }]);
+    expect(epic.deployment).toMatchObject({ text: 'Deployed to Production', state: 'SUCCESSFUL' });
+    const agent = await mod.findRelatedWorkAction({ issueKey: 'PAY-7' }, { cloudId: 'cloud-1' });
+    expect(agent.matches.find((m) => m.key === 'FIN-4')).toMatchObject({ goals: ['Launch in the EU (at risk)'], deployment: 'Deployed to Production' });
+
+    // a fix whose deployment was rolled back did not hold
+    addIssue('APP-1', 'Session expires early in driver app', 'TokenExpiredError thrown in refreshToken (auth.ts) when the access token refresh races with a request.', { type: 'Bug', done: true, components: ['auth'] });
+    prsByIssueId.set(issues.get('APP-1').id, [{ title: 'Fix token refresh race', url: 'https://git.example/pr/41', status: 'MERGED' }]);
+    devByIssueId.set(issues.get('APP-1').id, [{ displayName: 'auth #12', state: 'ROLLED_BACK', lastUpdatedAt: '2026-09-03T00:00:00Z', environment: { displayName: 'Production', type: 'PRODUCTION' } }]);
+    addIssue('APP-9', 'Users logged out every few minutes on mobile', 'After the 4.2 release the driver app logs users out. TokenExpiredError from auth.ts refreshToken.', { type: 'Bug', components: ['auth'] });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'APP-9' } });
+    const fixes = await call('getPastFixes', {}, { extension: { issue: { key: 'APP-9' } } });
+    expect(fixes.matches[0].outcome).toMatchObject({ state: 'rolled_back', label: 'Fix deployment was rolled back' });
+    expect((await mod.issueContextStatus({ extension: { issue: { key: 'APP-9' } } })).status.value.label).toBe('Fix was reverted');
+    const out = await mod.findPastFixesAction({ issueKey: 'APP-9' }, { cloudId: 'cloud-1' });
+    expect(out.agentInstruction).toBe('INSPECT_REVERT_BEFORE_REAPPLYING');
+  });
+
+  it('shows the goals a conflicting issue serves', async () => {
+    await call('loadSamples');
+    addIssue('MOB-60', 'Add Firebase Auth to the driver app', 'Use Firebase Auth for driver login.');
+    goalsByIssueId.set(issues.get('MOB-60').id, [{ id: 'g-2', key: 'GOAL-8', name: 'Driver signup under 2 minutes', url: 'https://goals/8', archived: false }]);
+    goalUpdates.set('g-2', [{ createdAt: '2026-12-01T00:00:00Z', newState: 'OFF_TRACK', newScore: 20 }]);
+    const view = await call('getIssueView', {}, { extension: { issue: { key: 'MOB-60' } } });
+    expect(view.goals).toEqual([expect.objectContaining({ name: 'Driver signup under 2 minutes', state: 'OFF_TRACK', atRisk: true })]);
+  });
+});
+
+describe('Phase 5: contracts at the boundaries', () => {
+  it('agent outputs match their published contracts', async () => {
+    const { AgentFindingSchema, CheckResultSchema, PastFixMatchSchema, RelatedWorkMatchSchema } = await import('../src/contracts/index.ts');
+    await call('loadSamples');
+    const checked = await mod.checkAgainstDecisionsAction({ text: 'Add Firebase Auth to the driver app and drop Keycloak' }, {});
+    expect(checked.findings.length).toBeGreaterThan(0);
+    for (const f of checked.findings) expect(AgentFindingSchema.safeParse(f).success).toBe(true);
+    addIssue('MOB-70', 'Add Firebase Auth to the driver app', 'Use Firebase Auth for driver login.');
+    await call('recheckIssue', { issueKey: 'MOB-70' });
+    expect(CheckResultSchema.safeParse(store.get('check:issue:MOB-70')).error?.issues ?? []).toEqual([]);
+    expect(store.get('check:issue:MOB-70').counts.conflict).toBeGreaterThan(0);
+
+    addIssue('APP-1', 'Session expires early in driver app', 'TokenExpiredError thrown in refreshToken (auth.ts) when the access token refresh races with a request.', { type: 'Bug', done: true, components: ['auth'] });
+    const fixes = await mod.findPastFixesAction({ text: 'Driver app session expires: TokenExpiredError in refreshToken (auth.ts)' }, { cloudId: 'cloud-1' });
+    expect(fixes.matches.length).toBeGreaterThan(0);
+    for (const m of fixes.matches) expect(PastFixMatchSchema.safeParse(m).error?.issues ?? []).toEqual([]);
+
+    addIssue('FIN-4', 'Multi-currency conversion API for checkout pricing', 'Currency conversion for prices at checkout, daily exchange rates.', { type: 'Epic', assignee: 'Mo Khan' });
+    const related = await mod.findRelatedWorkAction({ text: 'Build a currency conversion service for invoices using daily exchange rates' }, { cloudId: 'cloud-1' });
+    expect(related.matches.length).toBeGreaterThan(0);
+    for (const m of related.matches) expect(RelatedWorkMatchSchema.safeParse(m).error?.issues ?? []).toEqual([]);
+  });
+
+  it('repairs or skips damaged decisions read from storage, and refuses to write malformed ones', async () => {
+    await call('loadSamples');
+    store.set('decision:DEC-90', { id: 'DEC-90', title: 'Damaged', status: 'weird', rejected: 'not a list' });
+    store.set('decision:DEC-91', { id: 'not-an-id', title: 'Broken beyond repair' });
+    const ledger = await call('getLedger');
+    const ids = ledger.decisions.map((d) => d.id);
+    expect(ids).toContain('DEC-90');
+    expect(ids).not.toContain('not-an-id');
+    expect(ledger.decisions.find((d) => d.id === 'DEC-90')).toMatchObject({ status: 'active', rejected: [] });
+    await expect(storeMod.saveDecision({ id: 'DEC-92', title: 'x', status: 'active', rejected: [{ option: '' }] })).rejects.toThrow(/malformed decision: rejected\.0\.option/);
+  });
+
+  it('drops malformed decisions found on a page instead of storing them', async () => {
+    const { validExtractedDecisions } = await import('../src/contracts/index.ts');
+    const { valid, dropped } = validExtractedDecisions([{ kind: 'adr', key: 'adr', title: 'Use Kafka', rejected: [] }, { kind: 'item', title: 42 }]);
+    expect(valid).toHaveLength(1);
+    expect(dropped).toBe(1);
   });
 });

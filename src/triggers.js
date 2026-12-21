@@ -6,6 +6,9 @@ import { DETAIL_FIELDS, getIssue, getPage, visibleIssues } from './services/atla
 import { ingestPage, importFromConfluence } from './services/ingest.js';
 import { onBugCreated } from './services/pastFixes.js';
 import { findRelatedForIssue, findRelatedForPage } from './services/relatedWork.js';
+import { DID_NOT_HOLD } from './engine/reverts.js';
+import { syncAllDecisions } from './services/graphConnector.js';
+import { runReviewReminders } from './services/reminders.js';
 
 const RELEVANT_FIELDS = new Set(['summary', 'description', 'labels', 'component', 'components']);
 const TEXT_FIELDS = new Set(['summary', 'description']);
@@ -59,7 +62,10 @@ export async function onPageEvent(event) {
   }
 }
 
-/** Daily safety net for missed page events: re-import labelled decision pages. */
+/**
+ * Daily job: re-import labelled decision pages (missed page events), open review tasks for
+ * decisions coming up for review, and re-send to the Teamwork Graph anything a live push missed.
+ */
 export async function dailySync() {
   const settings = await getSettings();
   try {
@@ -67,6 +73,18 @@ export async function dailySync() {
     console.log(`daily sync: ${res.pagesScanned} pages, ${res.created} new, ${res.updated} updated`);
   } catch (e) {
     console.warn('daily sync skipped', e.message);
+  }
+  try {
+    const r = await runReviewReminders({ settings });
+    if (r.created.length || r.failed) console.log(`review reminders: ${r.created.length} tasks opened, ${r.failed} failed`);
+  } catch (e) {
+    console.warn('review reminders skipped', e.message);
+  }
+  try {
+    const g = await syncAllDecisions();
+    if (!g.skipped) console.log(`teamwork graph: ${g.sent} decisions sent, ${g.rejected} rejected`);
+  } catch (e) {
+    console.warn('teamwork graph sync skipped', e.message);
   }
 }
 
@@ -104,7 +122,7 @@ export async function issueContextStatus(payload) {
     const likely = (fixes?.matches || []).filter((m) => m.likely).map((m) => m.key);
     const seen = await viewerCanSee(likely);
     if (seen.length) {
-      const reverted = seen.some((k) => ['reverted', 'reopened'].includes(fixes.outcomes?.[k]));
+      const reverted = seen.some((k) => DID_NOT_HOLD.has(fixes.outcomes?.[k]));
       return lozenge(reverted ? 'Fix was reverted' : 'Fixed before', reverted ? 'moved' : 'inprogress');
     }
     const overlap = await getExpiring(`overlap:issue:${key}`).catch(() => null);

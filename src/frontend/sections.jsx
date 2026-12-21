@@ -14,6 +14,7 @@ const itemStyle = xcss({
 
 const OUTCOME_APPEARANCE = {
   reverted: 'removed',
+  rolled_back: 'removed',
   reopened: 'moved',
   regressed: 'moved',
   possible_revert: 'moved',
@@ -57,11 +58,13 @@ function PastFix({ m }) {
           <Text>{m.summary}</Text>
         </Inline>
         <Inline space="space.100" alignBlock="center" shouldWrap>
-          <Lozenge appearance={OUTCOME_APPEARANCE[outcome.state] || 'default'} isBold={outcome.state === 'reverted'}>
+          <Lozenge appearance={OUTCOME_APPEARANCE[outcome.state] || 'default'} isBold={outcome.state === 'reverted' || outcome.state === 'rolled_back'}>
             {outcome.label}
           </Lozenge>
           <Text size="small" color="color.text.subtle">
-            {[m.resolved ? `Fixed ${formatDate(m.resolved)}` : null, m.fixedBy ? `by ${m.fixedBy}` : null].filter(Boolean).join(' ')}
+            {[m.resolved ? `Fixed ${formatDate(m.resolved)}` : null, m.fixedBy ? `by ${m.fixedBy}` : null, outcome.shipped?.at ? `shipped to ${outcome.shipped.environment} ${formatDate(outcome.shipped.at)}` : null]
+              .filter(Boolean)
+              .join(' ')}
           </Text>
         </Inline>
         {outcome.evidence?.length ? <Text size="small">{outcome.evidence.join(' · ')}</Text> : null}
@@ -117,7 +120,7 @@ export function PastFixesSection({ issueKey, auto }) {
       ) : (
         <Text size="small" color="color.text.subtlest">No resolved bug looks like this one.</Text>
       )}
-      {matches.some((m) => m.likely && ['reverted', 'reopened', 'regressed'].includes(m.outcome?.state)) ? (
+      {matches.some((m) => m.likely && ['reverted', 'rolled_back', 'reopened', 'regressed'].includes(m.outcome?.state)) ? (
         <Text size="small">Read how it was fixed, and why that did not hold, before fixing it again.</Text>
       ) : null}
     </Stack>
@@ -140,7 +143,9 @@ function RelatedItem({ m, kind, id, onDismissed }) {
     m.status,
     m.progress && m.progress.total ? `${m.progress.done}/${m.progress.total} child issues done` : null,
     typeof m.pullRequests === 'number' && m.pullRequests ? `${m.pullRequests} linked pull request${m.pullRequests > 1 ? 's' : ''}` : null,
+    m.deployment?.text || null,
   ].filter(Boolean);
+  const goals = m.goals || [];
   return (
     <Box xcss={itemStyle}>
       <Stack space="space.075">
@@ -155,6 +160,23 @@ function RelatedItem({ m, kind, id, onDismissed }) {
           )}
         </Inline>
         {meta.length ? <Text size="small" color="color.text.subtle">{meta.join(' · ')}</Text> : null}
+        {goals.length ? (
+          <Inline space="space.075" alignBlock="center" shouldWrap>
+            <Text size="small">Goal:</Text>
+            {goals.map((g) => (
+              <Inline key={g.key || g.name} space="space.050" alignBlock="center">
+                {g.url ? (
+                  <Link href={g.url} openNewTab>
+                    {g.name}
+                  </Link>
+                ) : (
+                  <Text size="small">{g.name}</Text>
+                )}
+                {g.state ? <Lozenge appearance={g.atRisk ? 'moved' : 'success'}>{g.state.toLowerCase().replace(/_/g, ' ')}</Lozenge> : null}
+              </Inline>
+            ))}
+          </Inline>
+        ) : null}
         {m.reasons?.length ? <Text size="small" color="color.text.subtlest">Why: {m.reasons.join('; ')}</Text> : null}
         {done ? (
           <Text size="small" color="color.text.success">{done}</Text>

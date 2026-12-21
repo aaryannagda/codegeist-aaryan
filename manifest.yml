@@ -89,7 +89,7 @@ modules:
           title: Status
           type: string
           required: false
-          description: Filter by status - active, proposed, superseded or deprecated
+          description: Filter by status - active, proposed, superseded, deprecated, or review for decisions due for review
         tag:
           title: Tag
           type: string
@@ -297,6 +297,60 @@ modules:
           required: false
           description: A Jira issue or epic to look up instead of text, for example PROJ-42
 
+  # ------------------------------------------------------------------ v3: integrations
+  # Decisions as Teamwork Graph documents, for Rovo Search and other graph apps. Admins connect
+  # it under Atlassian Administration > Apps > Connected apps > Precedent > Connections.
+  graph:connector:
+    - key: precedent-decisions-connector
+      name: Precedent decisions
+      icons:
+        light: https://raw.githubusercontent.com/aaryannagda/codegeist-aaryan/main/assets/icons/precedent-128.png
+        dark: https://raw.githubusercontent.com/aaryannagda/codegeist-aaryan/main/assets/icons/precedent-128.png
+      documentationLink: https://github.com/aaryannagda/codegeist-aaryan#teamwork-graph-connector
+      objectTypes:
+        - atlassian:document
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: mirror
+        supportsIncrementalSync: true
+      datasource:
+        onConnectionChange:
+          function: graph-connection-change
+  # The Bitbucket companion app (bitbucket/) posts pull requests here; calls need the key an
+  # admin creates in the Decision Ledger.
+  webtrigger:
+    - key: precedent-pr-check
+      function: pr-check
+      response:
+        type: dynamic
+  # Stage-2 AI second opinion (off until an admin turns it on in the ledger's Setup tab)
+  llm:
+    - key: precedent-llm
+      model:
+        - claude
+  # Each issue's decision verdict, searchable in JQL and Jira Automation:
+  # precedentVerdict = conflict, precedentDecisions ~ "DEC-3", precedentChangedAt >= -1d
+  jira:entityProperty:
+    - key: precedent-issue-verdict
+      entityType: issue
+      propertyKey: precedent
+      values:
+        - path: verdict
+          type: string
+          searchAlias: precedentVerdict
+        - path: conflicts
+          type: number
+          searchAlias: precedentConflicts
+        - path: possible
+          type: number
+          searchAlias: precedentPossible
+        - path: decisions
+          type: text
+          searchAlias: precedentDecisions
+        - path: changedAt
+          type: date
+          searchAlias: precedentChangedAt
+
   # ------------------------------------------------------------------ Events
   trigger:
     - key: issue-events
@@ -353,6 +407,10 @@ modules:
       handler: index.findPastFixesAction
     - key: action-related-work
       handler: index.findRelatedWorkAction
+    - key: graph-connection-change
+      handler: index.onGraphConnectionChange
+    - key: pr-check
+      handler: index.prCheckWebtrigger
 
 resources:
   - key: issue-ui
@@ -379,6 +437,18 @@ permissions:
     - read:graph:pull-request:external
     - read:graph:page:confluence
     - read:graph:user:atlassian
+    # v3: richer Teamwork Graph context (teams, goals, deployments)
+    - read:graph:team:atlassian
+    - read:graph:project:jira
+    - read:graph:space:confluence
+    - read:graph:goal:atlassian
+    - read:graph:goal-update:atlassian
+    - read:graph:deployment:external
+    - read:graph:build:external
+    # v3: Teamwork Graph connector (decisions as graph documents)
+    - write:object:jira
+    - read:object:jira
+    - delete:object:jira
 
 app:
   id: ari:cloud:ecosystem::app/8cde0cc4-a4da-4ac1-af11-042895152865

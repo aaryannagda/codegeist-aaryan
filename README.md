@@ -14,7 +14,8 @@ Precedent is an Atlassian Forge app that turns decisions into a living ledger an
 | **Confluence** | ADR pages, Atlassian's Decision template and `/decision` items in meeting notes are imported into the ledger automatically. Design docs and RFCs are checked against existing decisions (byline item). |
 | **Rovo** | The *Precedent* agent answers "why did we…?", checks proposals, records decisions and proposes superseding ones. Its actions are reusable by any Rovo agent. |
 | **Coding agents (MCP)** | Claude Code, Cursor and other MCP clients call `check-against-decisions` before they start work that adopts, replaces or removes a technology. |
-| **Teamwork Graph** | Shows *who to ask* (owners/contributors of the decision's source page) and *whether code is already moving* (pull requests linked to the conflicting issue). |
+| **Teamwork Graph** | Shows *who to ask* (owners/contributors of the decision's source page), *whether code is already moving* (pull requests linked to the conflicting issue), the Atlassian team behind related work, the goals at stake and where a fix was deployed. With the connector on, every decision is a graph document that Rovo Search finds. |
+| **Bitbucket** | A companion app's merge check reads each pull request's dependency changes (package.json, requirements.txt, go.mod, Dockerfile, ...) and fails it when it adds an option the team rejected or removes one it chose, with one comment that quotes the decision. |
 
 Two more questions, asked the same way:
 
@@ -24,6 +25,14 @@ Two more questions, asked the same way:
 | **Related work** | When an epic is created or a plan / RFC page is published, Precedent finds open work in other teams' projects and spaces about the same thing, with owner, team, epic progress and linked pull requests. One click links the issues or mentions the owner. |
 
 Both are computed as the app but shown as the viewer: only issue keys and scores are stored, and every title, owner and status is re-read with the viewer's permissions, so nobody learns about work they cannot open.
+
+And decisions that have to be lived with, not just checked:
+
+| Feature | What happens |
+|---|---|
+| **Review reminders** | A decision with a *review by* date gets one Jira task, assigned to its owner, when that date comes near: what was decided, why, what was rejected, and a link to keep, supersede or deprecate it. |
+| **AI second opinion** (opt-in) | Policy decisions name no product ("no production deploys on Fridays"). For on-topic work the matcher cannot settle, Precedent can ask an Atlassian-hosted Claude model. The answer counts only if it quotes the ticket and the decision word for word, and it can only ask for a look, never raise a conflict or post a comment. |
+| **JQL and Jira Automation** | Each issue's verdict is an indexed issue property: `precedentVerdict = conflict`, `precedentDecisions ~ "DEC-3"`, `precedentChangedAt >= -1d`. [Five ready-made Automation recipes](automation/README.md): block *In Progress* on a conflict, a daily digest for project leads, and more. |
 
 Decisions are not blockers. Precedent makes sure a change is made knowingly: follow the decision, mark the work as an intentional exception (with a note), or propose superseding the decision, which goes through the ledger as a *proposed* decision until someone accepts it.
 
@@ -39,7 +48,7 @@ Decisions are not blockers. Precedent makes sure a change is made knowingly: fol
 
 ![How Precedent works: decisions come in from Confluence, Jira and agents; a Forge app keeps the ledger and runs the matching engine; findings show up in Jira, Confluence, the Decision Ledger, Rovo and coding agents](docs/architecture.png)
 
-The matcher is deterministic and explainable: every finding names the option, the cue word that set the intent, the original rejection reason and a snippet of the text. It runs on every event with no LLM call, so it is fast, free and never hallucinates a conflict. Language models (Rovo, the MCP client) reason on top of these findings.
+The matcher is deterministic and explainable: every finding names the option, the cue word that set the intent, the original rejection reason and a snippet of the text. It runs on every event with no LLM call, so it is fast, free and never hallucinates a conflict. Language models (Rovo, the MCP client) reason on top of these findings; the only model Precedent calls itself is the opt-in second opinion above, whose answers are checked against the exact text before they count.
 
 Examples from the test-suite (sample ledger):
 
@@ -56,6 +65,8 @@ Examples from the test-suite (sample ledger):
 | "A partner said they use GraphQL internally" | not a conflict: somebody else's choice |
 | "Add Mixpannel to the onboarding funnel" | **possible** with DEC-4: reads the misspelling as Mixpanel and says so; a guessed spelling can ask, never accuse |
 | "Expose the catalog over Graph-QL" | **conflict** with DEC-5: split or dashed names ("Graph-QL", "Mix panel") are the same name |
+| A pull request whose package.json swaps `pg` for `mongoose` | **conflict** with DEC-2: read as "Adopt MongoDB, remove PostgreSQL"; the merge check fails |
+| "Ship the payments release to production on Friday evening" against "No production deploys on Fridays" | **related** from the matcher; with the AI second opinion on, **possible**, quoting "to production on Friday evening" and "No production deploys on Fridays" |
 
 ## Forge modules
 
@@ -64,8 +75,12 @@ Examples from the test-suite (sample ledger):
 - `rovo:agent` *Precedent*, with 9 `action` modules (search, get, check, record, supersede, list conflicts, import page, find past fixes, find related work)
 - `rovo:mcp` exposing 7 of those actions as MCP tools
 - `trigger` on `avi:jira:created/updated:issue` (with `ignoreSelf`) and `avi:confluence:created/updated:page` (the app skips its own edits in code), plus a daily `scheduledTrigger` safety net
-- `consumer` on an async events queue: backlog scans and Confluence imports in batches of 25, with live progress and Retry-After handling
-- Teamwork Graph curated queries: `jiraWorkItemLinkedExternalPullRequests`, `confluencePageOwners`, `confluencePageContributors`
+- `consumer` on an async events queue: backlog scans, Confluence imports and Teamwork Graph syncs in batches, with live progress and Retry-After handling
+- Teamwork Graph curated queries: `jiraWorkItemLinkedExternalPullRequests`, `confluencePageOwners`, `confluencePageContributors`, `atlassianTeamsBySpace`, `jiraWorkItemGoals` with `atlassianGoalUpdates`, `jiraWorkItemDevelopmentArtifacts`
+- `graph:connector` *Precedent decisions*: the ledger as `atlassian:document` objects in the Teamwork Graph (mirror sync, live pushes plus a daily catch-up)
+- `llm` (Claude family through Forge LLMs) for the opt-in second opinion
+- `jira:entityProperty`: the `precedent` issue property, indexed for JQL (`precedentVerdict`, `precedentConflicts`, `precedentPossible`, `precedentDecisions`, `precedentChangedAt`)
+- `webtrigger` for pull request checks, called by the companion app in [`bitbucket/`](bitbucket/README.md) (`bitbucket:mergeCheck`, `bitbucket:workspaceSettingsMenuPage`): Forge does not allow Bitbucket workspace scopes in an app with Jira and Confluence site scopes, so Bitbucket gets its own small app
 - Cross-product app: Jira required, Confluence optional, one shared ledger
 
 ## Install and try it (judges)
@@ -104,7 +119,8 @@ cd codegeist-aaryan
 npm ci
 
 # 3. Check it works locally (no Atlassian account needed)
-npm test                        # 176 unit + integration tests: engine, gates, page readers, full service flow with fakes
+npm test                        # 209 unit + integration tests: engine, gates, page readers, contracts, full service flow with fakes
+npm run typecheck               # TypeScript check of the shared contracts (src/contracts)
 npm run eval                    # precision / recall / F1 of the matcher on 106 labelled cases, per sensitivity mode
 npm run check                   # bundles the backend and the three UIs with esbuild, to catch import errors
 
@@ -123,6 +139,16 @@ forge install -e development --site <your-site>.atlassian.net --product confluen
 
 Then follow steps 2 to 7 of *Install and try it* on your site. The MCP command in the ledger's *Import & settings* tab uses your own app id.
 
+### Optional integrations (v3)
+
+All are off or empty until someone turns them on, and each says in the ledger's Setup tab what it needs.
+
+- **Teamwork Graph connector:** a site admin opens Atlassian Administration → Apps → Connected apps → Precedent → Connections and connects *Precedent decisions*. The ledger is sent at once and kept in step after that.
+- **Review reminders:** in Setup, enter the project key where review tasks should go. Pick an owner on each decision (the owner field) so the task is assigned.
+- **AI second opinion:** a Jira admin turns it on in Setup and picks a model (Claude Opus 5.5 by default; Sonnet 5.5 and Haiku 5.5 cost less). Forge LLM usage is billed to the site; the Setup tab shows this month's questions and tokens.
+- **Bitbucket pull request checks:** see [`bitbucket/README.md`](bitbucket/README.md). In short: `forge register` and `forge deploy` in `bitbucket/`, install it on the workspace, create a key in Setup → Pull request checks, paste it into Workspace settings → Precedent, and turn the merge check on per repository.
+- **JQL and Automation:** on by default; see [`automation/README.md`](automation/README.md). Run *Scan open issues* once after upgrading so older issues get the property.
+
 ### While developing
 
 - `forge tunnel` runs the functions locally against your site, so code changes apply without a deploy.
@@ -138,6 +164,8 @@ Then follow steps 2 to 7 of *Install and try it* on your site. The MCP command i
 | No comment on a new issue | Wait up to 20 seconds, then check `forge logs`. The issue must contradict a decision that is *active*; superseded and deprecated ones are ignored. |
 | Confluence ledger page says "App is not available" | The app is only installed in Jira: run the `--product confluence` install, or tick Confluence in the install dialog. |
 | No **Precedent** agent in Rovo | Rovo is not active on the site (see Prerequisites). Everything else works without it. |
+| No team, goal or deployment on related work | Those come from the Teamwork Graph and need the v3 scopes: run `forge install --upgrade` after deploying, and connect GitHub, Bitbucket or a CI/CD tool to Jira for deployments. |
+| `precedentVerdict` is unknown in JQL | The property is indexed from the version that added it: upgrade the install, then let Precedent re-check the issue (edit it, or *Scan open issues*). |
 
 ### Project layout
 
@@ -145,8 +173,9 @@ Then follow steps 2 to 7 of *Install and try it* on your site. The MCP command i
 |---|---|
 | `manifest.yml` | Forge modules, permissions, runtime and the cross-product setup |
 | `src/index.js` | Entry point: exports every function handler named in the manifest |
-| `src/engine/` | The matcher, similarity (BM25, word pairs), product categories, bug signatures, revert detection, overlap and page readers: pure functions with no Forge APIs, unit-tested |
-| `src/services/` | Jira, Confluence and Teamwork Graph clients, decision import, the checker, past fixes, related work, permissions, queued jobs |
+| `src/engine/` | The matcher, similarity (BM25, word pairs), product categories, bug signatures, revert detection, overlap, page readers, dependency diffs, review dates, graph documents and the second opinion's quote checks: pure functions with no Forge APIs, unit-tested |
+| `src/contracts/` | TypeScript types and Zod schemas for decisions, check results, past fixes and related work, enforced where data enters storage or comes from a page |
+| `src/services/` | Jira, Confluence and Teamwork Graph clients, decision import, the checker, past fixes, related work, permissions, queued jobs, the graph connector, review reminders, the AI second opinion, pull request checks and the issue property |
 | `src/workers/` | The async-events consumer for queued scans and imports |
 | `src/store/` | Forge storage (KVS): transactions, the compact matcher index, TTL'd results |
 | `src/resolvers.js`, `src/frontend/` | UI Kit screens: issue panel, Decision Ledger, Confluence byline |
@@ -156,11 +185,14 @@ Then follow steps 2 to 7 of *Install and try it* on your site. The MCP command i
 | `skills/precedent/SKILL.md` | Skill for coding agents that use the MCP tools |
 | `test/` | Vitest suites; `test/fixtures/` holds the golden evaluation (106 cases) and the Fixed before? and Related work gates (40 pairs each) |
 | `scripts/eval.mjs` | `npm run eval` report |
+| `bitbucket/` | The Bitbucket companion app (merge check and workspace settings page) |
+| `automation/README.md` | Jira Automation recipes on the `precedent` issue property |
 
 ## Limits and next steps
 
-- Matching is lexical, with a curated alias table, spelling repair against the ledger's own option names and about 50 product categories. It understands technology and vendor choices well, and broad policy decisions ("no Friday deploys") less well; Rovo covers those conversationally.
+- Matching is lexical, with a curated alias table, spelling repair against the ledger's own option names and about 50 product categories. It understands technology and vendor choices well, and broad policy decisions ("no Friday deploys") less well: the opt-in AI second opinion and Rovo cover those.
 - Quality gates run with the tests: conflict precision of 95% or more in every sensitivity mode on the golden cases; no hard-negative bug pair called "likely the same bug"; no near miss called related work.
 - Revert pull requests come from Teamwork Graph, which runs only as a user: the panel and agents see them, the bug-created trigger sees reopenings and regression links only.
-- Teamwork Graph and `rovo:mcp` are Forge Preview features; Precedent degrades gracefully when either is unavailable.
-- Next (needs new scopes, so one bundled upgrade): a Teamwork Graph connector for decisions, Atlassian Teams and Goals, Bitbucket pull-request checks, an opt-in AI second opinion and review-by reminders.
+- Teamwork Graph, `rovo:mcp` and Forge LLMs are Forge Preview features, and the Teamwork Graph connector is under active development; Precedent degrades gracefully when any is unavailable (a missing graph scope returns no data, not an error).
+- Jira Automation has no API for apps to install rules, so the Automation templates are recipes to set up by hand (two minutes each).
+- Pull request checks read dependency manifests, not source code: a new `import` with no manifest change is not seen.

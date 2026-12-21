@@ -1,0 +1,49 @@
+# Precedent for Bitbucket: the companion app that checks pull requests against Precedent's
+# decision ledger. It is a separate Forge app because Forge does not allow Bitbucket workspace
+# scopes in an app that also has Jira and Confluence site scopes.
+#
+# Before the first deploy: run `forge register` in this folder (it replaces app.id below).
+modules:
+  bitbucket:mergeCheck:
+    - key: precedent-decision-check
+      function: merge-check
+      name: Precedent decision check
+      description: Fails when a pull request adopts an option your team rejected, or removes one it chose, according to the Precedent decision ledger in Jira.
+      triggers:
+        - on-code-pushed
+        - on-merge
+  bitbucket:workspaceSettingsMenuPage:
+    - key: precedent-settings
+      title: Precedent
+      resource: settings-ui
+      render: native
+      resolver:
+        function: resolver
+  function:
+    - key: merge-check
+      handler: index.mergeCheck
+    - key: resolver
+      handler: index.handler
+
+resources:
+  - key: settings-ui
+    path: src/frontend/settings.jsx
+
+permissions:
+  scopes:
+    - read:pullrequest:bitbucket
+    - write:pullrequest:bitbucket
+    - read:repository:bitbucket
+    - storage:app
+  external:
+    fetch:
+      backend:
+        # Forge web triggers, where Precedent's pull request check listens
+        - '*.hello.atlassian-dev.net'
+
+app:
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64

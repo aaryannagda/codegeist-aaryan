@@ -35,6 +35,7 @@ Also:
 
 - `readAs` is set: Precedent guessed at a misspelling (`written` → `option`). Confirm with the user that this is the product they meant.
 - `reviewOverdue: true`: say the decision is past its review date; revisiting it may be the right move.
+- `aiSecondOpinion` is set (`matchQuality: "ai"`): no option was named; an Atlassian-hosted model judged that the plan may go against a policy decision and quoted both texts (`workQuote`, `decisionQuote`). Show the quotes and let the user decide; it is never more than `possible`.
 
 Use `search-decisions` / `get-decision` when the user asks why something is the way it is ("why do we use Keycloak?").
 
@@ -42,14 +43,18 @@ Use `search-decisions` / `get-decision` when the user asks why something is the 
 
 Call it with the Jira `issueKey`, or with `text` that quotes the error message or exception name, **before you write a fix**. It returns resolved bugs that look like the same one and whether their fix held.
 
-- `INSPECT_REVERT_BEFORE_REAPPLYING`: a past fix for this bug was reverted. Read the revert pull request (`revertPullRequests[].url`, e.g. with `gh pr diff`) and tell the user why it was rolled back before you reapply anything like it.
+- `INSPECT_REVERT_BEFORE_REAPPLYING`: a past fix for this bug was reverted, or its deployment was rolled back (`outcome: rolled_back`). Read the revert pull request (`revertPullRequests[].url`, e.g. with `gh pr diff`) and tell the user why it was rolled back before you reapply anything like it.
 - `READ_WHY_THE_FIX_DID_NOT_HOLD`: the bug was fixed, then reopened. Read the past bug first; the obvious fix may already have failed.
 - `READ_PAST_FIX_FIRST`: the same bug was fixed before. Look at how (`pullRequests`), and say so to the user.
 - `PROCEED`: nothing similar was fixed before. `outcome: no_revert_detected` means no revert was found, not that the fix is proven.
 
 ## Before starting a feature: `find-related-work`
 
-Call it with a short description of what you are about to build (or the epic's `issueKey`). On `TALK_TO_OWNERS_FIRST`, tell the user which team already has open work on it (`team`, `owner`, `progress`, `url`) before you write code that may duplicate it.
+Call it with a short description of what you are about to build (or the epic's `issueKey`). On `TALK_TO_OWNERS_FIRST`, tell the user which team already has open work on it (`team`, `owner`, `progress`, `goals`, `deployment`, `url`) before you write code that may duplicate it.
+
+## Pull requests
+
+If the repository is on Bitbucket with the Precedent merge check, a pull request that adds a rejected dependency (or removes a chosen one) fails the check and gets a comment. Calling `check-against-decisions` before you open the PR saves the round trip.
 
 ## Recording decisions
 
