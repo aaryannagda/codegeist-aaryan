@@ -82,6 +82,12 @@ function activityText(a) {
       return `Scanned ${a.count} open issues, ${a.conflicts} in conflict`;
     case 'samples-loaded':
       return `Loaded ${a.count} sample decisions`;
+    case 'confluence-imported':
+      return `Imported ${a.count} Confluence pages: ${a.created} new and ${a.updated} updated decisions`;
+    case 'past-fix-found':
+      return `${a.target} looks like a bug fixed before (${(a.matches || []).join(', ')})`;
+    case 'related-work-found':
+      return `${targetLabel(a.target)} overlaps work elsewhere${a.title ? ` (“${a.title}”)` : ''}`;
     default:
       return a.type;
   }
@@ -467,11 +473,58 @@ function DecisionDetail({ id, onClose, onChanged, openDecision, canManage = true
   );
 }
 
+// ---------------------------------------------------------------- queued jobs
+
+/** Start a queued job and poll its progress every 2 seconds until it finishes. */
+function useJob(startName, onDone) {
+  const [job, setJob] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!job || job.status === 'done' || job.status === 'failed') return undefined;
+    const timer = setTimeout(async () => {
+      const res = await invoke('getJob', { jobId: job.id });
+      if (res?.job) {
+        setJob(res.job);
+        if (res.job.status === 'done' && onDone) await onDone(res.job);
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [job]);
+  const start = async (payload = {}) => {
+    setError('');
+    const res = await invoke(startName, payload);
+    if (res?.ok === false) setError((res.problems || ['Could not start']).join(' '));
+    else setJob(res.job);
+  };
+  const running = Boolean(job && (job.status === 'queued' || job.status === 'running'));
+  return { job, start, running, error };
+}
+
+function JobProgress({ job, noun }) {
+  if (!job) return null;
+  const of = job.total ? ` / ${job.total}` : '';
+  if (job.status === 'failed') {
+    return (
+      <SectionMessage appearance="error">
+        <Text>{`Stopped after ${job.scanned} ${noun}: ${job.error || 'unknown error'}`}</Text>
+      </SectionMessage>
+    );
+  }
+  if (job.status !== 'done') {
+    return (
+      <Inline space="space.100" alignBlock="center">
+        <Spinner size="small" />
+        <Text>{`Scanned ${job.scanned}${of} ${noun}${job.retries ? ` (waited out ${job.retries} rate limit${job.retries > 1 ? 's' : ''})` : ''}…`}</Text>
+      </Inline>
+    );
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- tabs
 
 function ConflictsTab({ data, reload, openDecision }) {
-  const [scan, setScan] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const { job, start, running } = useJob('startBacklogScan', () => reload());
   const chartData = data.decisions
     .filter((d) => d.usage.conflicts)
     .sort((a, b) => b.usage.conflicts - a.usage.conflicts)
@@ -485,22 +538,15 @@ function ConflictsTab({ data, reload, openDecision }) {
         <Text color="color.text.subtle">
           Issues and pages whose content contradicts an active decision. New and edited issues are checked automatically.
         </Text>
-        <Button
-          isDisabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setScan(await invoke('scanBacklog', {}));
-            await reload();
-            setBusy(false);
-          }}
-        >
-          {busy ? 'Scanning…' : 'Scan open issues'}
+        <Button isDisabled={running} onClick={() => start({})}>
+          {running ? 'Scanning…' : 'Scan open issues'}
         </Button>
       </Inline>
-      {scan ? (
-        <SectionMessage appearance={scan.conflicts ? 'warning' : 'success'}>
+      <JobProgress job={job} noun="issues" />
+      {job?.status === 'done' ? (
+        <SectionMessage appearance={job.conflicts ? 'warning' : 'success'}>
           <Text>
-            Checked {scan.scanned} open issues: {scan.conflicts ? `${scan.conflicts} contradict a decision.` : 'none contradict a decision.'}
+            Checked {job.scanned} open issues: {job.conflicts ? `${job.conflicts} contradict a decision.` : 'none contradict a decision.'}
           </Text>
         </SectionMessage>
       ) : null}
@@ -568,6 +614,73 @@ function ConflictsTab({ data, reload, openDecision }) {
           <Text color="color.text.subtlest">Nothing yet.</Text>
         )}
       </Stack>
+    </Stack>
+  );
+}
+
+const OUTCOME_TEXT = {
+  reverted: 'Fix was reverted',
+  reopened: 'Reopened after the fix',
+  regressed: 'Regression traced back',
+  possible_revert: 'Possibly rolled back',
+  no_revert_detected: 'No revert detected',
+};
+
+function itemLink(x) {
+  const label = x.kind === 'issue' ? `${x.key}: ${x.title}` : x.title;
+  return x.url ? (
+    <Link href={x.url} openNewTab>
+      {label}
+    </Link>
+  ) : (
+    <Text>{label}</Text>
+  );
+}
+
+function RepeatsTab() {
+  const [rows, setRows] = useState(null);
+  useEffect(() => {
+    invoke('getRepeatsAndOverlaps', {}).then((res) => setRows(res?.rows || []));
+  }, []);
+  if (!rows) return <Spinner label="Loading repeats and overlaps" />;
+  if (!rows.length) {
+    return (
+      <EmptyState
+        header="No repeats or overlaps yet"
+        description="When a new bug looks like one fixed before, or a new epic or plan page overlaps work in another team, it shows up here. Only items you can open are listed."
+      />
+    );
+  }
+  return (
+    <Stack space="space.150">
+      <Text color="color.text.subtle">Bugs that were fixed before, and the same work planned twice. Only rows where you can open both sides are shown.</Text>
+      <DynamicTable
+        head={{
+          cells: [
+            { key: 'type', content: 'Kind' },
+            { key: 'from', content: 'New work' },
+            { key: 'to', content: 'Looks like' },
+            { key: 'note', content: '' },
+          ],
+        }}
+        rows={rows.map((r, i) => ({
+          key: `${r.type}-${i}`,
+          cells: [
+            { key: 'type', content: <Lozenge appearance={r.type === 'repeat' ? 'inprogress' : 'new'}>{r.type === 'repeat' ? 'Fixed before' : 'Related work'}</Lozenge> },
+            { key: 'from', content: itemLink(r.from) },
+            { key: 'to', content: itemLink(r.to) },
+            {
+              key: 'note',
+              content: (
+                <Text size="small" color={r.outcome === 'reverted' || r.outcome === 'reopened' ? 'color.text.danger' : 'color.text.subtle'}>
+                  {r.type === 'repeat' ? OUTCOME_TEXT[r.outcome] || 'Open the bug to check the fix' : r.to.status || ''}
+                </Text>
+              ),
+            },
+          ],
+        }))}
+        rowsPerPage={15}
+      />
     </Stack>
   );
 }
@@ -714,6 +827,7 @@ function SetupTab({ data, reload }) {
   const [saved, setSaved] = useState('');
   const [imp, setImp] = useState(null);
   const [busy, setBusy] = useState('');
+  const importJob = useJob('startConfluenceImport', () => reload());
 
   return (
     <Stack space="space.300">
@@ -723,17 +837,8 @@ function SetupTab({ data, reload }) {
           Precedent reads ADR pages (Status / Considered options / Decision), Atlassian's Decision template, and /decision items in any page. Pages are also picked up automatically when they are created or edited.
         </Text>
         <Inline space="space.100">
-          <Button
-            appearance="primary"
-            isDisabled={Boolean(busy)}
-            onClick={async () => {
-              setBusy('import');
-              setImp(await invoke('importConfluence', {}));
-              await reload();
-              setBusy('');
-            }}
-          >
-            {busy === 'import' ? 'Importing…' : 'Import from Confluence'}
+          <Button appearance="primary" isDisabled={Boolean(busy) || importJob.running} onClick={() => importJob.start({})}>
+            {importJob.running ? 'Importing…' : 'Import from Confluence'}
           </Button>
           <Button
             isDisabled={Boolean(busy)}
@@ -748,6 +853,17 @@ function SetupTab({ data, reload }) {
             Load sample decisions
           </Button>
         </Inline>
+        <JobProgress job={importJob.job} noun="pages" />
+        {importJob.error ? (
+          <SectionMessage appearance="warning">
+            <Text>{importJob.error}</Text>
+          </SectionMessage>
+        ) : null}
+        {importJob.job?.status === 'done' ? (
+          <SectionMessage appearance="success">
+            <Text>{`Scanned ${importJob.job.scanned} pages: ${importJob.job.created} new and ${importJob.job.updated} updated decisions.`}</Text>
+          </SectionMessage>
+        ) : null}
         {imp?.error ? (
           <SectionMessage appearance="warning">
             <Text>{imp.error}</Text>
@@ -960,6 +1076,7 @@ function App() {
             <Tab>Conflicts</Tab>
             <Tab>Decisions</Tab>
             <Tab>Try it</Tab>
+            <Tab>Repeats & overlaps</Tab>
             <Tab>Import & settings</Tab>
           </TabList>
           <TabPanel>
@@ -975,6 +1092,11 @@ function App() {
           <TabPanel>
             <Box padding="space.200">
               <TryTab samples={data.sampleProposals} />
+            </Box>
+          </TabPanel>
+          <TabPanel>
+            <Box padding="space.200">
+              <RepeatsTab />
             </Box>
           </TabPanel>
           <TabPanel>

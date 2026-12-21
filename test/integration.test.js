@@ -52,9 +52,30 @@ vi.mock('@forge/kvs', () => ({
   },
 }));
 
-function response(body, status = 200) {
-  return { ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) };
+function response(body, status = 200, headers = {}) {
+  return { ok: status < 400, status, headers: { get: (h) => headers[h.toLowerCase()] ?? null }, json: async () => body, text: async () => JSON.stringify(body) };
 }
+
+// @forge/events: pushed events wait here until a test delivers them to the worker
+const queued = [];
+let rateLimitSearchOnce = false;
+vi.mock('@forge/events', () => ({
+  Queue: class {
+    constructor({ key }) {
+      this.key = key;
+    }
+    async push(events) {
+      for (const e of [].concat(events)) queued.push({ queueName: this.key, ...e });
+      return { jobId: 'q' };
+    }
+  },
+  InvocationErrorCode: { FUNCTION_RETRY_REQUEST: 'FUNCTION_RETRY_REQUEST' },
+  InvocationError: class {
+    constructor(retryOptions) {
+      this.retryOptions = retryOptions;
+    }
+  },
+}));
 
 function adfText(text) {
   return { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
@@ -143,10 +164,17 @@ async function jira(path, opts = {}, asUser = false) {
   }
   m = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)/.exec(path);
   if (m) return issues.has(m[1]) && !(asUser && hiddenFromUser.has(m[1])) ? response(issues.get(m[1])) : response({}, 404);
+  if (path.startsWith('/rest/api/3/search/approximate-count')) return response({ count: runJql(JSON.parse(opts.body).jql).length });
   if (path.startsWith('/rest/api/3/search/jql')) {
+    if (rateLimitSearchOnce) {
+      rateLimitSearchOnce = false;
+      return response({ errorMessages: ['Rate limit exceeded'] }, 429, { 'retry-after': '3' });
+    }
     const params = new URLSearchParams(path.split('?')[1]);
     const found = runJql(params.get('jql') || '').filter((i) => !(asUser && hiddenFromUser.has(i.key)));
-    return response({ issues: found.slice(0, Number(params.get('maxResults')) || 50) });
+    const start = Number(params.get('nextPageToken') || 0);
+    const max = Number(params.get('maxResults')) || 50;
+    return response({ issues: found.slice(start, start + max), nextPageToken: start + max < found.length ? String(start + max) : undefined });
   }
   return response({ error: 'unmocked ' + path }, 500);
 }
@@ -257,6 +285,8 @@ beforeEach(() => {
   createdLinks.length = 0;
   searchablePages.length = 0;
   hiddenPagesFromUser.clear();
+  queued.length = 0;
+  rateLimitSearchOnce = false;
   resetConfluenceProbe();
   resetPermissionCache();
 });
@@ -770,5 +800,80 @@ describe('Phase 3: Related work', () => {
     const res = await mod.findRelatedWorkAction({ text: 'Currency conversion service for invoices. Convert invoice totals between currencies with daily exchange rates.' }, { cloudId: 'cloud-1' });
     expect(res.agentInstruction).toBe('TALK_TO_OWNERS_FIRST');
     expect(res.matches.find((m) => m.key === 'FIN-4')).toMatchObject({ owner: 'Mo Khan', team: 'Payments Core' });
+  });
+});
+
+describe('Phase 4: queued scans and the Repeats & overlaps view', () => {
+  /** Deliver queued events to the worker the way Forge does, retrying when it asks to. */
+  async function drain(limit = 1000) {
+    const calls = [];
+    while (queued.length && calls.length < limit) {
+      const event = queued.shift();
+      const res = await mod.scanWorker(event);
+      calls.push({ event, res });
+      if (res?.retryOptions) queued.unshift({ ...event, retryContext: { retryCount: 1, retryReason: res.retryOptions.retryReason, retryData: res.retryOptions.retryData } });
+    }
+    return calls;
+  }
+
+  it('scans 500 open issues in batches of 25 with live progress, surviving a 429', async () => {
+    await call('loadSamples');
+    for (let i = 1; i <= 500; i++) {
+      if (i % 50 === 0) addIssue(`BIG-${i}`, 'Add Mixpanel to the driver app onboarding funnel', 'Growth wants funnel analytics.', { labels: ['mobile'] });
+      else addIssue(`BIG-${i}`, `Routine chore number ${i}`, 'Tidy up.');
+    }
+    const { job } = await call('startBacklogScan');
+    expect(job).toMatchObject({ status: 'queued', total: 500 });
+
+    // the first batch runs, then Jira rate limits the second
+    await mod.scanWorker(queued.shift());
+    expect((await call('getJob', { jobId: job.id })).job).toMatchObject({ status: 'running', scanned: 25 });
+    rateLimitSearchOnce = true;
+    const calls = await drain();
+    expect(calls.some((c) => c.res?.retryOptions?.retryAfter === 3)).toBe(true);
+
+    const done = (await call('getJob', { jobId: job.id })).job;
+    expect(done).toMatchObject({ status: 'done', scanned: 500, conflicts: 10, errors: 0, retries: 1 });
+    expect(calls.length).toBe(20); // 19 more batches + 1 retried batch
+    expect(comments).toHaveLength(0); // scans never comment
+    expect(store.get('check:issue:BIG-250').counts.conflict).toBe(1);
+  });
+
+  it('imports Confluence pages through the queue', async () => {
+    pages.set('801', {
+      id: '801',
+      title: 'Payment provider decision',
+      status: 'current',
+      version: { number: 1 },
+      labels: { results: [{ name: 'decision' }] },
+      _links: { base: 'https://example.atlassian.net/wiki', webui: '/spaces/ENG/pages/801' },
+      body: {
+        atlas_doc_format: {
+          value: JSON.stringify({
+            type: 'doc',
+            version: 1,
+            content: [{ type: 'decisionList', content: [{ type: 'decisionItem', attrs: { state: 'DECIDED' }, content: [{ type: 'text', text: 'Use Stripe instead of Adyen because the team already integrated it' }] }] }],
+          }),
+        },
+      },
+    });
+    const { job } = await call('startConfluenceImport');
+    await drain();
+    expect((await call('getJob', { jobId: job.id })).job).toMatchObject({ status: 'done', scanned: 1, created: 1 });
+  });
+
+  it('lists repeats and overlaps the viewer can see on both sides', async () => {
+    store.set('fixes:APP-50', { checkedAt: '2026-12-02', matches: [{ key: 'APP-40', score: 0.8, likely: true }], outcomes: { 'APP-40': 'reverted' } });
+    store.set('overlap:issue:PAY-50', { checkedAt: '2026-12-03', matches: [{ kind: 'issue', key: 'FIN-50', score: 0.7 }] });
+    addIssue('APP-50', 'Logged out again', 'x', { type: 'Bug' });
+    addIssue('APP-40', 'Logged out', 'x', { type: 'Bug', done: true });
+    addIssue('PAY-50', 'Currency conversion', 'x', { type: 'Epic' });
+    addIssue('FIN-50', 'Currency conversion API', 'x', { type: 'Epic' });
+    let res = await call('getRepeatsAndOverlaps');
+    expect(res.rows.map((r) => r.type)).toEqual(['overlap', 'repeat']);
+    expect(res.rows[1]).toMatchObject({ from: { key: 'APP-50' }, to: { key: 'APP-40' }, outcome: 'reverted' });
+    hiddenFromUser.add('FIN-50');
+    res = await call('getRepeatsAndOverlaps');
+    expect(res.rows.map((r) => r.type)).toEqual(['repeat']);
   });
 });

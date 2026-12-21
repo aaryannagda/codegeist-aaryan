@@ -12,6 +12,9 @@ async function json(res, what) {
     const body = await res.text().catch(() => '');
     const err = new Error(`${what} failed: ${res.status} ${body.slice(0, 300)}`);
     err.status = res.status;
+    // rate limited: how long Atlassian asks us to wait, in seconds
+    const retryAfter = Number(res.headers?.get?.('retry-after'));
+    if (res.status === 429) err.retryAfter = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 10;
     throw err;
   }
   return res.status === 204 ? null : res.json();
@@ -109,6 +112,23 @@ export async function searchIssues(jql, max = 50, { fields = ISSUE_FIELDS, asUse
     nextPageToken = page.nextPageToken;
   } while (nextPageToken && out.length < max);
   return out;
+}
+
+/** Approximate number of issues a JQL matches (for progress bars); null if unavailable. */
+export async function approximateCount(jql) {
+  try {
+    const res = await json(
+      await api.asApp().requestJira(route`/rest/api/3/search/approximate-count`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jql: jql.split(/ ORDER BY /i)[0] }),
+      }),
+      'issue count'
+    );
+    return typeof res?.count === 'number' ? res.count : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Search as the signed-in user, so only issues they can see come back. */
@@ -304,6 +324,18 @@ export async function projectLead(key, { asUser = true } = {}) {
   } catch {
     return null;
   }
+}
+
+/**
+ * One page of a CQL content search, for the import queue.
+ * @returns {Promise<{pages: {id: string, title: string}[], cursor: string|null}>}
+ */
+export async function searchPagesPage(cql, { limit = 25, cursor = null } = {}) {
+  const params = new URLSearchParams({ cql, limit: String(Math.min(limit, 50)) });
+  if (cursor) params.set('cursor', cursor);
+  const res = await json(await api.asApp().requestConfluence(route`/wiki/rest/api/content/search?${params}`), 'CQL search');
+  const next = res._links?.next ? new URLSearchParams(String(res._links.next).split('?')[1] || '').get('cursor') : null;
+  return { pages: (res.results || []).map((r) => ({ id: String(r.id), title: r.title })), cursor: next };
 }
 
 /** Pages containing inline decisions created recently (the editor's /decision items). */

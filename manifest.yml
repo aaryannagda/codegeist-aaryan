@@ -311,6 +311,10 @@ modules:
       events:
         - avi:confluence:created:page
         - avi:confluence:updated:page
+  consumer:
+    - key: precedent-scan-consumer
+      queue: precedent-scan-queue
+      function: scan-worker
   scheduledTrigger:
     - key: daily-confluence-sync
       function: daily-sync
@@ -328,6 +332,9 @@ modules:
     - key: daily-sync
       handler: index.dailySync
       timeoutSeconds: 55
+    - key: scan-worker
+      handler: index.scanWorker
+      timeoutSeconds: 300
     - key: action-search
       handler: index.searchDecisionsAction
     - key: action-get

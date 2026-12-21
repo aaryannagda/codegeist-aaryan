@@ -12,6 +12,10 @@ import { getAppContext } from '@forge/api';
 import { NOT_ALLOWED, isAdmin, ledgerPermissions } from './services/permissions.js';
 import { pastFixesView } from './services/pastFixes.js';
 import { dismissRelated, linkRelated, mentionOwner, relatedWorkView } from './services/relatedWork.js';
+import { getJob, startJob } from './services/jobs.js';
+import { approximateCount, searchConfluence, visibleIssues } from './services/atlassian.js';
+import { listExpiring } from './store/index.js';
+import { cqlString } from './engine/signatures.js';
 
 const resolver = new Resolver();
 
@@ -302,6 +306,69 @@ resolver.define('checkText', async (req) => {
 });
 
 resolver.define('scanBacklog', async (req) => scanBacklog({ jql: req.payload?.jql, max: 30, actor: accountOf(req) }));
+
+// Queued versions with progress: no 30-item cap and no 25-second limit
+const BACKLOG_JQL = 'statusCategory != Done ORDER BY updated DESC';
+
+resolver.define('startBacklogScan', async (req) => {
+  const jql = String(req.payload?.jql || BACKLOG_JQL);
+  const job = await startJob('backlog', { jql, total: await approximateCount(jql), actor: accountOf(req) });
+  return { ok: true, job };
+});
+
+resolver.define('startConfluenceImport', async (req) =>
+  managed(req, async () => {
+    const settings = await getSettings();
+    const labels = (settings.scanLabels || []).map((l) => cqlString(l)).join(', ');
+    const cql = `type = page AND (${labels ? `label in (${labels}) OR ` : ''}lastmodified >= now("-60d")) ORDER BY lastmodified DESC`;
+    const job = await startJob('confluence', { cql, actor: accountOf(req), max: 1000 });
+    return { ok: true, job };
+  })
+);
+
+resolver.define('getJob', async (req) => ({ job: await getJob(req.payload?.jobId) }));
+
+/**
+ * "Repeats & overlaps": bugs fixed before and work duplicated across teams, from the stored
+ * results, showing only rows whose issues the viewer can open on both sides.
+ */
+resolver.define('getRepeatsAndOverlaps', async () => {
+  const [fixes, overlaps] = await Promise.all([listExpiring('fixes:', 300), listExpiring('overlap:', 300)]);
+  const rows = [];
+  for (const { key, value } of fixes) {
+    const issueKey = key.slice('fixes:'.length);
+    for (const m of value.matches || []) if (m.likely) rows.push({ type: 'repeat', from: { kind: 'issue', key: issueKey }, to: { kind: 'issue', key: m.key }, score: m.score, outcome: value.outcomes?.[m.key] || null, at: value.checkedAt });
+  }
+  for (const { key, value } of overlaps) {
+    const [, kind, ...rest] = key.split(':');
+    const id = rest.join(':');
+    for (const m of value.matches || [])
+      rows.push({ type: 'overlap', from: kind === 'issue' ? { kind, key: id } : { kind: 'page', id }, to: m.kind === 'issue' ? { kind: 'issue', key: m.key } : { kind: 'page', id: m.id }, score: m.score, at: value.checkedAt });
+  }
+  const issueKeys = [...new Set(rows.flatMap((r) => [r.from, r.to]).filter((x) => x.kind === 'issue').map((x) => x.key))];
+  const pageIds = [...new Set(rows.flatMap((r) => [r.from, r.to]).filter((x) => x.kind === 'page').map((x) => x.id))];
+  const issues = new Map();
+  for (let i = 0; i < issueKeys.length; i += 50) (await visibleIssues(issueKeys.slice(i, i + 50), { asUser: true, fields: 'summary,status,project' }).catch(() => [])).forEach((x) => issues.set(x.key, x));
+  const pages = new Map();
+  for (let i = 0; i < pageIds.length; i += 25) {
+    const ids = pageIds.slice(i, i + 25).map(Number).filter(Boolean);
+    if (ids.length) (await searchConfluence(`id in (${ids.join(',')})`, { max: ids.length, asUser: true }).catch(() => [])).forEach((p) => pages.set(p.id, p));
+  }
+  const view = (x) => {
+    if (x.kind === 'issue') {
+      const i = issues.get(x.key);
+      return i ? { kind: 'issue', key: i.key, title: i.summary, url: i.url, status: i.status } : null;
+    }
+    const p = pages.get(x.id);
+    return p ? { kind: 'page', id: p.id, title: p.title, url: p.url, status: p.spaceName } : null;
+  };
+  const visible = rows
+    .map((r) => ({ ...r, from: view(r.from), to: view(r.to) }))
+    .filter((r) => r.from && r.to)
+    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+    .slice(0, 50);
+  return { rows: visible };
+});
 
 resolver.define('importConfluence', async () => {
   const settings = await getSettings();
