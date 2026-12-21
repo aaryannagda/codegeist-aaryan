@@ -42,6 +42,8 @@ Examples from the test-suite (sample ledger):
 | "Use Keycloak instead of Firebase Auth for the partner portal" | **aligned** with DEC-1 |
 | "Add GraphQL playground link to internal docs" | **possible** only: GraphQL is a modifier and the topic is off |
 | "Use Firebase Cloud Messaging for push notifications" | not a conflict: partial match, unrelated topic |
+| "Add Mixpannel to the onboarding funnel" | **possible** with DEC-4: reads the misspelling as Mixpanel and says so; a guessed spelling can ask, never accuse |
+| "Expose the catalog over Graph-QL" | **conflict** with DEC-5: split or dashed names ("Graph-QL", "Mix panel") are the same name |
 
 ## Forge modules
 
@@ -89,7 +91,7 @@ cd codegeist-aaryan
 npm ci
 
 # 3. Check it works locally (no Atlassian account needed)
-npm test                        # 59 unit + integration tests: engine, page readers, full service flow with fakes
+npm test                        # 100 unit + integration tests: engine, page readers, full service flow with fakes
 npm run check                   # bundles the backend and the three UIs with esbuild, to catch import errors
 
 # 4. Make it your own app

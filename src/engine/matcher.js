@@ -21,6 +21,7 @@ import {
   tokenize,
   normalize,
 } from './text.js';
+import { closestTerm } from './fuzzy.js';
 
 export const VERDICT_ORDER = { conflict: 0, possible: 1, aligned: 2, related: 3 };
 
@@ -243,7 +244,9 @@ export function optionPattern(option, aliases = []) {
       const rawWords = new Map(String(v).split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => [w.toLowerCase(), w]));
       const partialOk =
         !toks.some((t) => VENDOR_WORDS.has(t)) || toks.every((t) => GENERIC.has(t) || looksLikeProductName(rawWords.get(t) || t));
-      return { stems, distinctive: distinctive.length ? distinctive : stems, partialOk };
+      // distinctive words as tokenize() spells them: the vocabulary for spelling repair
+      const words = toks.filter((t) => !GENERIC.has(t) && /^[a-z][a-z0-9]{2,}$/.test(t));
+      return { stems, distinctive: distinctive.length ? distinctive : stems, partialOk, words };
     })
     .filter((v) => v.stems.length);
   return { label: option, variants };
@@ -345,7 +348,118 @@ export function buildIndex(decisions) {
       .map((r) => ({ rejection: r, pattern: optionPattern(r.option, r.aliases) }));
     doc.tagSet = new Set((doc.decision.tags || []).map((t) => normalize(t)));
   }
-  return { docs, idf };
+  // Option words of the decisions still in force: the only words a misspelling is repaired to.
+  const vocab = new Set();
+  for (const doc of docs) {
+    if (doc.decision.status === 'superseded' || doc.decision.status === 'deprecated') continue;
+    const patterns = [doc.chosenPattern, ...doc.rejectedPatterns.map((r) => r.pattern)].filter(Boolean);
+    for (const p of patterns) for (const v of p.variants) v.words.forEach((w) => vocab.add(w));
+  }
+  const vocabStems = new Set([...vocab].map(stem));
+  return { docs, idf, vocab, vocabStems };
+}
+
+// ---------------------------------------------------------------------------
+// Spelling repair
+// ---------------------------------------------------------------------------
+
+// Words that carry the sentence's meaning: never "repaired" into an option name.
+const NEVER_REPAIR = new Set([
+  ...STOPWORDS, ...GENERIC, ...ADOPT_VERBS, ...DIRECTIONAL_VERBS, ...REMOVE_VERBS, ...REPLACE_VERBS, ...SWAP_VERBS,
+  ...PREFERENCE_VERBS, ...NEGATIONS, ...COMPARE_WORDS, ...AFTER_ADOPT, ...AFTER_REMOVE, ...ADOPTION_NOUNS,
+]);
+
+const joinable = (t) => t && t !== BOUNDARY && !STOPWORDS.has(t) && /^[a-z0-9]+$/.test(t);
+
+/**
+ * Repair option names the text splits or misspells, against the ledger's own option words.
+ *  - Split words ("Fire base", "Graph-QL", "Mix panel") are joined when the join is exactly an
+ *    option word. That is the same name, so the match counts in full.
+ *  - Near misses ("Firebsae", "MangoDB", "Rabit MQ") are rewritten to the closest option word
+ *    within a small edit distance and marked fuzzy: a fuzzy match can ask, never accuse.
+ * Words of 4-5 letters are only repaired when the text capitalises them, so "reach" never
+ * becomes "React".
+ * @param {string[]} tokens from tokenize()
+ * @param {{vocab?: Set<string>, vocabStems?: Set<string>}} index
+ * @param {Set<string>} [capitalized] lowercased words the original text wrote with a capital
+ * @returns {{tokens: string[], notes: Map<number, {kind: 'join'|'fuzzy', from: string[]}>}}
+ */
+export function repairTokens(tokens, index, capitalized = new Set()) {
+  const vocab = index.vocab;
+  const notes = new Map();
+  if (!vocab || !vocab.size) return { tokens, notes };
+  const vocabStems = index.vocabStems || new Set();
+  const known = (t) => vocab.has(t) || vocabStems.has(stem(t));
+  const out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const a = tokens[i];
+    const b = tokens[i + 1];
+    if (joinable(a) && joinable(b) && !known(a) && !known(b)) {
+      const ab = a + b;
+      if (vocab.has(ab)) {
+        notes.set(out.length, { kind: 'join', from: [a, b] });
+        out.push(ab);
+        i++;
+        continue;
+      }
+      // "Rabit MQ", "Mango DB": a short suffix split off a misspelled name
+      if (b.length <= 3 && ab.length >= 6 && !NEVER_REPAIR.has(a)) {
+        const term = closestTerm(ab, vocab, 1);
+        if (term) {
+          notes.set(out.length, { kind: 'fuzzy', from: [a, b] });
+          out.push(term);
+          i++;
+          continue;
+        }
+      }
+    }
+    if (
+      a !== BOUNDARY &&
+      a.length >= 4 &&
+      /^[a-z][a-z0-9]*$/.test(a) &&
+      !NEVER_REPAIR.has(a) &&
+      !known(a) &&
+      (a.length >= 6 || capitalized.has(a))
+    ) {
+      const term = closestTerm(a, vocab);
+      if (term) {
+        notes.set(out.length, { kind: 'fuzzy', from: [a] });
+        out.push(term);
+        continue;
+      }
+    }
+    out.push(a);
+  }
+  return { tokens: out, notes };
+}
+
+/** Lowercased words the text writes with a capital letter ("Redsi", "MangoDB"). */
+function capitalizedWords(text) {
+  return new Set((String(text || '').match(/[A-Za-z][A-Za-z0-9]*/g) || []).filter((w) => /[A-Z]/.test(w)).map((w) => w.toLowerCase()));
+}
+
+/** The text's own spelling of the words a repair replaced, for snippets and explanations. */
+function repairedFrom(notes, start, end) {
+  const out = [];
+  let fuzzy = false;
+  for (let i = start; i <= end; i++) {
+    const n = notes.get(i);
+    if (!n) continue;
+    if (n.kind === 'fuzzy') fuzzy = true;
+    out.push(n.from);
+  }
+  return { fuzzy, from: out };
+}
+
+function originalSpelling(text, from) {
+  const lower = String(text || '').toLowerCase();
+  for (const parts of from) {
+    for (const form of [parts.join(' '), parts.join('-'), parts.join('')]) {
+      const at = lower.indexOf(form);
+      if (at >= 0) return String(text).slice(at, at + form.length);
+    }
+  }
+  return from.length ? from[0].join(' ') : '';
 }
 
 function queryVector(stems, idf) {
@@ -361,6 +475,17 @@ function coverage(docVec, queryVec) {
     if (queryVec.has(k)) hit += w;
   }
   return total ? hit / total : 0;
+}
+
+/**
+ * How the option name was found: 'exact' (as written), 'joined' (split words put back together,
+ * still the same name), 'fuzzy' (a guessed misspelling, capped at "possible") or 'partial'
+ * (only the distinctive part of a longer name, e.g. "Firebase" for "Firebase Auth").
+ */
+function matchQualityOf(hit) {
+  if (hit.fuzzy) return 'fuzzy';
+  if (hit.from) return hit.full ? 'joined' : 'partial';
+  return hit.quality === 1 ? 'exact' : 'partial';
 }
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
@@ -383,9 +508,17 @@ const round2 = (x) => Math.round(x * 100) / 100;
  */
 export function checkText(text, index, opts = {}) {
   const thresholds = SENSITIVITY[opts.sensitivity] || DEFAULT_THRESHOLDS;
-  const tokens = tokenize(text);
+  const { tokens, notes } = repairTokens(tokenize(text), index, capitalizedWords(text));
   const stems = tokens.map((t) => (t === BOUNDARY ? t : stem(t)));
-  const qVec = queryVector(stems, index.idf);
+  // Topic relevance reads the words as written: a guessed correction may name an option,
+  // but it must not also make the text look more on-topic than it is.
+  const topicStems = [];
+  tokens.forEach((t, i) => {
+    const n = notes.get(i);
+    if (n && n.kind === 'fuzzy') n.from.forEach((f) => topicStems.push(stem(f)));
+    else topicStems.push(t === BOUNDARY ? t : stem(t));
+  });
+  const qVec = queryVector(topicStems, index.idf);
   const ctxTags = new Set((opts.tags || []).map((t) => normalize(t)));
   const exclude = new Set(opts.excludeDecisionIds || []);
   const now = opts.now || new Date();
@@ -402,8 +535,15 @@ export function checkText(text, index, opts = {}) {
     const relFactor = clamp01(Math.max(cos / 0.25, cov / 0.35) + 0.2 * tagHits.length);
 
     const signals = [];
+    const hitsFor = (pattern) =>
+      findOption(pattern, stems).map((hit) => {
+        const repaired = repairedFrom(notes, hit.start, hit.end);
+        if (!repaired.from.length) return hit;
+        // a guessed spelling counts for less than the name itself
+        return { ...hit, full: hit.quality === 1, quality: repaired.fuzzy ? hit.quality * 0.85 : hit.quality, fuzzy: repaired.fuzzy, from: repaired.from };
+      });
     for (const { rejection, pattern } of doc.rejectedPatterns) {
-      for (const hit of findOption(pattern, stems)) {
+      for (const hit of hitsFor(pattern)) {
         const { intent, cue } = detectIntent(tokens, hit.start, hit.end);
         if (intent === 'adopt') signals.push({ kind: 'adopts-rejected', base: 1, hit, cue, option: rejection.option, reason: rejection.reason });
         else if (intent === 'mention') signals.push({ kind: 'mentions-rejected', base: 0.55, hit, cue, option: rejection.option, reason: rejection.reason });
@@ -411,7 +551,7 @@ export function checkText(text, index, opts = {}) {
       }
     }
     if (doc.chosenPattern) {
-      for (const hit of findOption(doc.chosenPattern, stems)) {
+      for (const hit of hitsFor(doc.chosenPattern)) {
         const { intent, cue } = detectIntent(tokens, hit.start, hit.end);
         if (intent === 'remove' || intent === 'avoid') signals.push({ kind: 'removes-chosen', base: 0.9, hit, cue, option: d.chosen });
         else signals.push({ kind: intent === 'adopt' ? 'implements-chosen' : 'mentions-chosen', base: 0, align: intent === 'adopt' ? 1 : 0.7, hit, cue, option: d.chosen });
@@ -422,7 +562,8 @@ export function checkText(text, index, opts = {}) {
     for (const s of signals) {
       // An exact, distinctive option name is strong evidence on its own; a partial match
       // ("Firebase" for "Firebase Auth") needs the surrounding topic to agree.
-      const relevanceWeight = s.hit.quality === 1 ? 0.55 + 0.45 * relFactor : 0.3 + 0.7 * relFactor;
+      const fullName = s.hit.full ?? s.hit.quality === 1;
+      const relevanceWeight = fullName ? 0.55 + 0.45 * relFactor : 0.3 + 0.7 * relFactor;
       const quality = s.hit.quality * (isModifierUse(tokens, s.hit.end) ? 0.75 : 1);
       s.score = s.base > 0 ? s.base * quality * relevanceWeight : (s.align || 0) * quality * relevanceWeight;
       s.isConflict = s.base > 0;
@@ -450,6 +591,9 @@ export function checkText(text, index, opts = {}) {
     if (!verdict) continue;
 
     if (d.status === 'proposed' && verdict === 'conflict') verdict = 'possible';
+    // A misspelling we guessed at can raise a question, never a conflict (and so never a comment).
+    if (best && best.hit.fuzzy && verdict === 'conflict') verdict = 'possible';
+    if (best && best.hit.from) best.matchedText = originalSpelling(text, best.hit.from);
 
     const reviewDue = d.reviewBy && new Date(d.reviewBy) < now;
     findings.push({
@@ -460,10 +604,18 @@ export function checkText(text, index, opts = {}) {
       score: round2(score),
       relevance: round2(relFactor),
       signal: best
-        ? { kind: best.kind, option: best.option, cue: best.cue, reason: best.reason || null, quality: best.hit.quality }
+        ? {
+            kind: best.kind,
+            option: best.option,
+            cue: best.cue,
+            reason: best.reason || null,
+            quality: round2(best.hit.quality),
+            matchQuality: matchQualityOf(best.hit),
+            ...(best.hit.from ? { fuzzy: Boolean(best.hit.fuzzy), matchedText: best.matchedText } : {}),
+          }
         : null,
       matchedTags: tagHits,
-      snippet: best ? snippetAround(text, surfaceForms(best.option)) : null,
+      snippet: best ? snippetAround(text, [...surfaceForms(best.option), ...(best.matchedText ? [best.matchedText] : [])]) : null,
       reviewDue: Boolean(reviewDue),
       explanation: explain(verdict, d, best, reviewDue),
     });
@@ -517,6 +669,8 @@ export function explain(verdict, d, signal, reviewDue) {
         msg = `Related to ${id}.`;
     }
   }
+  // "Firebsae" read as Firebase Auth: say so, so nobody wonders why their word matched
+  if (signal && signal.matchedText && (signal.fuzzy || signal.hit?.fuzzy)) msg = `Reading “${signal.matchedText}” as ${signal.option}. ${msg}`;
   if (verdict === 'possible' && d.status === 'proposed') msg += ' (That decision is still only proposed.)';
   if (reviewDue && (verdict === 'conflict' || verdict === 'possible'))
     msg += ` ${id} is past its review date, so this may be the moment to revisit it rather than work around it.`;

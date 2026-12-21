@@ -126,3 +126,35 @@ export async function findRecentPages(days = 90, max = 50) {
   const res = await json(await api.asApp().requestConfluence(route`/wiki/rest/api/content/search?${params}`), 'CQL search');
   return (res.results || []).map((r) => ({ id: String(r.id), title: r.title }));
 }
+
+// ---------------------------------------------------------------- Confluence connection
+
+let confluenceProbe = { at: 0, value: null };
+
+/** Tests only: forget the cached answer. */
+export function resetConfluenceProbe() {
+  confluenceProbe = { at: 0, value: null };
+}
+
+/**
+ * Can Precedent reach Confluence on this site? Confluence is optional for the app and the
+ * install dialog leaves it unticked, so the Jira ledger asks before offering Confluence features.
+ * @returns {Promise<{connected: boolean|null, status?: number}>} null = could not tell (rate limit, outage)
+ */
+export async function confluenceStatus() {
+  const now = Date.now();
+  const ttl = confluenceProbe.value?.connected === true ? 60 * 60e3 : 2 * 60e3;
+  if (confluenceProbe.value && now - confluenceProbe.at < ttl) return confluenceProbe.value;
+  let value;
+  try {
+    const res = await api.asApp().requestConfluence(route`/wiki/api/v2/pages?limit=1`);
+    if (res.ok) value = { connected: true };
+    else if ([401, 403, 404].includes(res.status)) value = { connected: false, status: res.status };
+    else value = { connected: null, status: res.status };
+  } catch (e) {
+    console.warn('Confluence probe failed', e.message);
+    value = { connected: false };
+  }
+  confluenceProbe = { at: now, value };
+  return value;
+}

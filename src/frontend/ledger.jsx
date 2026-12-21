@@ -754,6 +754,16 @@ function App() {
     <Stack space="space.300">
       <Text color="color.text.subtle">What your team decided, what it rejected and why, and the work that disagrees.</Text>
 
+      {data.confluence?.connected === false ? (
+        <SectionMessage appearance="warning" title="Precedent can't reach Confluence on this site">
+          <Text>
+            It is probably installed in Jira only, so it can't import ADRs and /decision items or check Confluence pages. A site admin can add it: open the
+            installation link again, choose this site and tick Confluence under "Select any additional Atlassian apps". The ledger is shared, so nothing here is
+            lost.
+          </Text>
+        </SectionMessage>
+      ) : null}
+
       {stats.total === 0 ? (
         <EmptyState
           header="Your team's decisions, where the work happens"

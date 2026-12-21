@@ -17,12 +17,24 @@ Call `check-against-decisions` **before you write code** whenever the task would
 
 Pass a one- or two-sentence plain-language description of what you are about to do as `text`, e.g. `"Replace the Kafka publisher in checkout with direct HTTP calls to the inventory service"`. If the work is tracked in Jira, pass `issueKey` instead.
 
+Precedent matches names, not meanings, so write the plan the way the ledger does:
+
+- **Learn the names first.** Once per session, before the first check, call `search-decisions` with no inputs. Its `digest` lists every decision in force in one line, with the exact option names.
+- **Spell products correctly and name them.** Fix the user's typos ("Firebsae" → "Firebase Auth") and name the concrete tool *and* its category: `"Add Mixpanel (a third-party product analytics SDK) to the driver app"`, not `"add some tracking"`.
+- **Search for rules, not only tools.** When the task touches deployments, security, compliance or data residency, also call `search-decisions` with those keywords: a policy ("no Friday deploys") has no product name for the check to find.
+
 ## How to act on the result
 
-- `conflict`: stop and tell the user. Quote the decision id, the rejected option and the original rejection reason from `rejectionReason`. Offer three paths: follow the decision, ask the decision owner, or propose superseding it. Do not silently work around it.
-- `possible`: mention it in one line and continue only if the user's intent clearly differs from what the decision covers.
-- `aligned`: proceed. Prefer the chosen option when there is a choice to make.
-- `reviewDue: true`: say the decision is past its review date; revisiting it may be the right move.
+Follow `agentInstruction` first:
+
+- `STOP_AND_CONFIRM_WITH_USER` (a `conflict`): stop and tell the user. Quote the decision id, `rejectedOption` and the original `rejectionReason`, and link `sourceUrl`. Offer three paths: follow the decision, ask `whoToAsk`, or propose superseding it. Do not silently work around it.
+- `SUGGEST_REVIEW_FIRST` (a `possible`): mention it in one line and continue only if the user's intent clearly differs from what the decision covers.
+- `PROCEED`: go ahead. On an `aligned` finding, prefer `chosenOption` when there is a choice to make.
+
+Also:
+
+- `readAs` is set: Precedent guessed at a misspelling (`written` → `option`). Confirm with the user that this is the product they meant.
+- `reviewOverdue: true`: say the decision is past its review date; revisiting it may be the right move.
 
 Use `search-decisions` / `get-decision` when the user asks why something is the way it is ("why do we use Keycloak?").
 

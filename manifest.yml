@@ -73,7 +73,7 @@ modules:
       name: Search decisions
       function: action-search
       actionVerb: GET
-      description: Search the team's decision ledger (choices made, options rejected and why). Use it for "why did we..." or "have we decided anything about..." questions. Returns ids (DEC-n), titles, status, chosen and rejected options.
+      description: Search the team's decision ledger (choices made, options rejected and why) for "why did we..." questions. With no inputs it also returns a one-line digest of every decision in force, with the exact option names to use.
       inputs:
         query:
           title: Query
@@ -113,7 +113,7 @@ modules:
       name: Check against decisions
       function: action-check
       actionVerb: GET
-      description: Check a proposal, plan or Jira issue against the team's decisions. Returns verdicts (conflict, possible, aligned, related) with the original rejection reason and evidence. Call before adopting, replacing or removing a technology or vendor.
+      description: Check a plan or Jira issue against the team's decisions before adopting, replacing or removing a technology. Returns verdicts, the original rejection reason and an agentInstruction. Name products in full and spelled correctly.
       inputs:
         text:
           title: Proposal text

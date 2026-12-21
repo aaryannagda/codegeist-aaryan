@@ -5,7 +5,7 @@ import { deleteDecision, getCheck, getDecision, getSettings, listChecks, listDec
 import { acknowledge, checkIssue, checkPage, checkProposal, openConflicts, scanBacklog, unacknowledge } from './services/checker.js';
 import { createDecision, loadSampleDecisions, supersedeDecision, updateDecision, STATUSES } from './services/decisions.js';
 import { importFromConfluence, ingestPage } from './services/ingest.js';
-import { getPage } from './services/atlassian.js';
+import { confluenceStatus, getPage } from './services/atlassian.js';
 import { linkedPullRequests, pagePeople } from './services/graph.js';
 import { SAMPLE_PROPOSALS } from './engine/samples.js';
 import { getAppContext } from '@forge/api';
@@ -131,13 +131,16 @@ resolver.define('proposeChange', async (req) => {
 
 // ---------------------------------------------------------------- Ledger page
 
-resolver.define('getLedger', async () => {
-  const [decisions, checks, pageChecks, activity, settings] = await Promise.all([
+resolver.define('getLedger', async (req) => {
+  // Only the Jira ledger can be missing Confluence; on the Confluence page it is there by definition.
+  const onJira = String(req?.context?.extension?.type || '').startsWith('jira:') || req?.context?.moduleKey === 'precedent-ledger';
+  const [decisions, checks, pageChecks, activity, settings, confluence] = await Promise.all([
     listDecisions(),
     listChecks('issue'),
     listChecks('page'),
     recentActivity(20),
     getSettings(),
+    onJira ? confluenceStatus() : Promise.resolve({ connected: true }),
   ]);
   const conflicts = [...checks, ...pageChecks]
     .map((c) => ({ c, open: openConflicts(c) }))
@@ -181,6 +184,7 @@ resolver.define('getLedger', async () => {
     statuses: STATUSES,
     sampleProposals: SAMPLE_PROPOSALS,
     appId: appUuid(),
+    confluence,
   };
 });
 

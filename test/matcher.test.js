@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildIndex, checkText, detectIntent } from '../src/engine/matcher.js';
-import { tokenize } from '../src/engine/text.js';
+import { normalize, tokenize } from '../src/engine/text.js';
 import { SAMPLE_DECISIONS } from '../src/engine/samples.js';
 
 const decisions = SAMPLE_DECISIONS.map((d, i) => ({ ...d, id: `DEC-${i + 1}` }));
@@ -157,5 +157,83 @@ describe('checkText against the sample ledger', () => {
     const strict = verdictFor(text, 'DEC-1', { sensitivity: 'strict' });
     expect(['conflict', 'possible']).toContain(eager);
     expect(strict).not.toBe('conflict');
+  });
+});
+
+describe('split words and misspellings', () => {
+  it.each([
+    ['Migrate customer login to Fire base auth', 'DEC-1'],
+    ['We want to add Mix panel to the driver app', 'DEC-4'],
+    ['Build the partner API in Graph-QL', 'DEC-5'],
+    ['Use Launch-Darkly for feature flags', 'DEC-7'],
+  ])('joins a split option name: %s', (text, id) => {
+    // the same name written in two pieces still counts in full
+    expect(verdictFor(text, id)).toBe('conflict');
+  });
+
+  it.each([
+    ['Migrate customer login to Firebsae Auth', 'DEC-1', 'Firebsae'],
+    ['Migrate customer login to Firbase Auth', 'DEC-1', 'Firbase'],
+    ['We want to add Mixpannel to the driver app', 'DEC-4', 'Mixpannel'],
+    ['Rebuild the customer app in Fluter', 'DEC-6', 'Fluter'],
+    ['Move order events to Rabit MQ', 'DEC-3', 'Rabit MQ'],
+    ['Build the partner API in GrapQL', 'DEC-5', 'GrapQL'],
+    ['Use LaunchDarkley for feature flags', 'DEC-7', 'LaunchDarkley'],
+    ['Store the new billing service data in MangoDB', 'DEC-2', 'MangoDB'],
+  ])('asks, never accuses, on a misspelling: %s', (text, id, written) => {
+    const f = checkText(text, index, { now: NOW }).findings.find((x) => x.decisionId === id);
+    expect(f?.verdict).toBe('possible');
+    expect(f.signal.fuzzy).toBe(true);
+    expect(f.signal.matchedText).toBe(written);
+    expect(f.explanation).toContain(`Reading “${written}” as`);
+    expect(f.snippet).toContain(written);
+  });
+
+  it('reads a misspelled chosen option as following the decision', () => {
+    expect(verdictFor('Use Keycloack for the admin portal', 'DEC-1')).toBe('aligned');
+  });
+
+  it.each([
+    'Reduce clutter in the customer app',
+    'Flatter navigation for the customer app',
+    'We need to reach more drivers this quarter',
+    'Mango smoothie promo banner for the customer app',
+    'Kafkaesque approval process for refunds',
+    'Improve the confg file loader',
+    'Unleashed potential: quarterly planning notes',
+  ])('leaves ordinary words alone: %s', (text) => {
+    const flagged = checkText(text, index, { now: NOW }).findings.filter((f) => f.verdict === 'conflict' || f.verdict === 'possible' || f.signal?.fuzzy);
+    expect(flagged).toHaveLength(0);
+  });
+
+  it('only repairs to option names of decisions still in force', () => {
+    // a superseded decision's words are not a repair target
+    const own = buildIndex([
+      { id: 'DEC-1', title: 'Old choice', chosen: 'Couchbase', rejected: [], tags: [], status: 'superseded' },
+    ]);
+    const f = checkText('Move sessions to Couchbsae', own, { now: NOW }).findings;
+    expect(f).toHaveLength(0);
+  });
+});
+
+describe('punctuation-collapsed names', () => {
+  it.each([
+    ['Expose it over Graph-QL', 'graphql'],
+    ['Store orders in Mongo-DB', 'mongodb'],
+    ['Push updates over web-sockets', 'websocket'],
+    ['Gate it behind Launch-Darkly', 'launchdarkly'],
+    ['Run it on Node.js', 'nodejs'],
+  ])('%s -> %s', (text, canonical) => {
+    expect(normalize(text).split(' ')).toContain(canonical);
+  });
+
+  it('leaves unknown dotted and dashed words alone', () => {
+    expect(normalize('Bump to v1.2.3 and keep the co-located cache')).toBe('bump to v1.2.3 and keep the co located cache');
+  });
+
+  it('says how each option name was found', () => {
+    expect(top('Migrate customer login to Firebase Auth').signal.matchQuality).toBe('exact');
+    expect(top('Add Mix panel to the onboarding funnel').signal.matchQuality).toBe('joined');
+    expect(top('Add Mixpannel to the onboarding funnel').signal.matchQuality).toBe('fuzzy');
   });
 });

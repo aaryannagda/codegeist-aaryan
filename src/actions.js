@@ -2,7 +2,7 @@
 // through the rovo:mcp module, external MCP clients such as Claude Code or Cursor.
 // Each returns compact JSON plus a one-line `summary` an agent can quote directly.
 
-import { getDecision, listChecks } from './store/index.js';
+import { getDecision, listChecks, listDecisions } from './store/index.js';
 import { checkIssue, checkProposal, openConflicts } from './services/checker.js';
 import { createDecision, searchDecisions, supersedeDecision } from './services/decisions.js';
 import { ingestPage } from './services/ingest.js';
@@ -27,7 +27,19 @@ function brief(d) {
   };
 }
 
-function findingOut(f) {
+const REJECTED_SIDE = new Set(['adopts-rejected', 'mentions-rejected', 'avoids-rejected']);
+const reviewOverdue = (d) => Boolean(d?.reviewBy && new Date(d.reviewBy) < new Date());
+
+/** Who can explain a decision: its recorded owner, else the author of the page it came from. */
+function whoToAsk(d) {
+  if (!d) return null;
+  if (d.owner) return d.owner;
+  if (d.source?.type === 'confluence' && d.source.pageTitle) return `The owner of the Confluence page “${d.source.pageTitle}”`;
+  return null;
+}
+
+function findingOut(f, byId = new Map()) {
+  const d = byId.get(f.decisionId);
   return {
     decisionId: f.decisionId,
     decisionTitle: f.decisionTitle,
@@ -36,11 +48,41 @@ function findingOut(f) {
     explanation: f.explanation,
     option: f.signal?.option || null,
     cue: f.signal?.cue || null,
+    chosenOption: d?.chosen || null,
+    rejectedOption: f.signal && REJECTED_SIDE.has(f.signal.kind) ? f.signal.option : null,
     rejectionReason: f.signal?.reason || null,
+    matchQuality: f.signal?.matchQuality || null,
+    // Precedent guessed at a misspelling: confirm the name before acting on it
+    readAs: f.signal?.fuzzy ? { written: f.signal.matchedText || null, option: f.signal.option } : null,
     evidence: f.snippet || null,
     reviewDue: f.reviewDue || false,
+    reviewOverdue: f.reviewDue || false,
+    whoToAsk: whoToAsk(d),
+    sourceUrl: d?.source?.url || null,
     acknowledged: f.acknowledged ? { note: f.acknowledged.note } : null,
   };
+}
+
+/** One machine-readable instruction for coding agents, from the open findings. */
+function agentInstruction(findings) {
+  const open = findings.filter((f) => !f.acknowledged);
+  if (open.some((f) => f.verdict === 'conflict')) return 'STOP_AND_CONFIRM_WITH_USER';
+  if (open.some((f) => f.verdict === 'possible')) return 'SUGGEST_REVIEW_FIRST';
+  return 'PROCEED';
+}
+
+/** "DEC-4 No third-party analytics SDKs | chosen: Snowplow | rejected: Mixpanel, Segment | tags: mobile" */
+function digestLine(d) {
+  return [
+    `${d.id} ${d.title}`,
+    d.chosen ? `chosen: ${d.chosen}` : null,
+    d.rejected?.length ? `rejected: ${d.rejected.map((r) => r.option).join(', ')}` : null,
+    d.tags?.length ? `tags: ${d.tags.join(', ')}` : null,
+    d.status && d.status !== 'active' ? d.status : null,
+    reviewOverdue(d) ? 'review overdue' : null,
+  ]
+    .filter(Boolean)
+    .join(' | ');
 }
 
 function summarize(findings) {
@@ -56,10 +98,18 @@ function summarize(findings) {
 export async function searchDecisionsAction(payload) {
   const rows = await searchDecisions({ query: payload.query || '', status: payload.status || '', tag: payload.tag || '' });
   const limited = rows.slice(0, Math.min(Number(payload.limit) || 10, 25));
-  return {
+  const out = {
     summary: rows.length ? `${rows.length} decision(s) found${rows.length > limited.length ? `, showing ${limited.length}` : ''}.` : 'No decisions match.',
     decisions: limited.map(brief),
   };
+  // No inputs: also hand back the whole ledger in force, one line a decision, so an agent
+  // learns the exact option names before it describes a plan to check-against-decisions.
+  if (!payload.query && !payload.status && !payload.tag) {
+    const inForce = (await listDecisions()).filter((d) => d.status === 'active' || d.status === 'proposed').slice(0, 60);
+    out.digest = inForce.map(digestLine);
+    out.summary = `${inForce.length} decision(s) in force. The digest lists each in one line; use its option names when you check a plan.`;
+  }
+  return out;
 }
 
 export async function getDecisionAction(payload) {
@@ -75,15 +125,29 @@ export async function getDecisionAction(payload) {
 
 export async function checkAgainstDecisionsAction(payload, context) {
   const issueKey = payload.issueKey || (!payload.text ? issueKeyFromContext(payload) : null);
+  const byId = async () => new Map((await listDecisions()).map((d) => [d.id, d]));
   if (issueKey) {
     const check = await checkIssue(String(issueKey).toUpperCase(), { actor: accountOf(payload, context) });
-    return { summary: summarize(check.findings), target: issueKey, findings: check.findings.map(findingOut) };
+    const decisions = await byId();
+    return {
+      summary: summarize(check.findings),
+      agentInstruction: agentInstruction(check.findings),
+      target: issueKey,
+      findings: check.findings.map((f) => findingOut(f, decisions)),
+    };
   }
   const text = String(payload.text || '').trim();
-  if (!text) return { summary: 'Give me the proposal text or an issue key to check.', findings: [] };
+  if (!text) return { summary: 'Give me the proposal text or an issue key to check.', agentInstruction: 'PROCEED', findings: [] };
   const tags = String(payload.tags || '').split(',').map((s) => s.trim()).filter(Boolean);
   const res = await checkProposal(text, { tags });
-  return { summary: summarize(res.findings), target: 'text', counts: res.counts, findings: res.findings.map(findingOut) };
+  const decisions = await byId();
+  return {
+    summary: summarize(res.findings),
+    agentInstruction: agentInstruction(res.findings),
+    target: 'text',
+    counts: res.counts,
+    findings: res.findings.map((f) => findingOut(f, decisions)),
+  };
 }
 
 export async function recordDecisionAction(payload, context) {

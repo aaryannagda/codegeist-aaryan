@@ -56,7 +56,10 @@ async function jira(path, opts = {}) {
   return response({ error: 'unmocked ' + path }, 500);
 }
 
+let confluenceInstalled = true;
+
 async function confluence(path) {
+  if (path.startsWith('/wiki/api/v2/pages?')) return confluenceInstalled ? response({ results: [] }) : response({ message: 'Unauthorized' }, 401);
   let m = /^\/wiki\/api\/v2\/pages\/(\d+)/.exec(path);
   if (m) return pages.has(m[1]) ? response(pages.get(m[1])) : response({}, 404);
   if (path.startsWith('/wiki/rest/api/content/search')) return response({ results: [...pages.values()].map((p) => ({ id: p.id, title: p.title })) });
@@ -92,6 +95,7 @@ vi.mock('@forge/resolver', () => ({
 }));
 
 const mod = await import('../src/index.js');
+const { resetConfluenceProbe } = await import('../src/services/atlassian.js');
 const resolvers = mod.handler;
 const call = (name, payload = {}, context = {}) => resolvers[name]({ payload, context: { accountId: 'acc-1', cloudId: 'cloud-1', ...context } });
 
@@ -108,6 +112,8 @@ beforeEach(() => {
   comments.length = 0;
   issues.clear();
   pages.clear();
+  confluenceInstalled = true;
+  resetConfluenceProbe();
 });
 
 describe('Precedent service flow', () => {
@@ -264,6 +270,40 @@ describe('Precedent service flow', () => {
 
     const sup = await mod.supersedeDecisionAction({ decisionId: rec.decision.id, statement: 'Use Pulumi instead of Terraform because we standardised on TypeScript' });
     expect(sup.summary).toMatch(/superseded by/);
+  });
+
+  it('tells the Jira ledger when Confluence is not connected', async () => {
+    const jiraLedger = { extension: { type: 'jira:globalPage' }, moduleKey: 'precedent-ledger' };
+    expect((await call('getLedger', {}, jiraLedger)).confluence.connected).toBe(true);
+
+    resetConfluenceProbe();
+    confluenceInstalled = false;
+    expect((await call('getLedger', {}, jiraLedger)).confluence.connected).toBe(false);
+    // the Confluence ledger never asks: it is running in Confluence
+    const confluenceLedger = { extension: { type: 'confluence:globalPage' }, moduleKey: 'precedent-ledger-confluence' };
+    expect((await call('getLedger', {}, confluenceLedger)).confluence.connected).toBe(true);
+  });
+
+  it('gives coding agents a digest and machine-actionable findings', async () => {
+    await call('loadSamples');
+    const digest = await mod.searchDecisionsAction({});
+    expect(digest.digest.length).toBeGreaterThan(5);
+    expect(digest.digest.find((l) => l.startsWith('DEC-4 '))).toMatch(/rejected: .*Mixpanel/);
+    expect(digest.digest.some((l) => /superseded/.test(l))).toBe(false);
+
+    const stop = await mod.checkAgainstDecisionsAction({ text: 'Rewrite the driver app in Flutter' });
+    expect(stop.agentInstruction).toBe('STOP_AND_CONFIRM_WITH_USER');
+    const f = stop.findings[0];
+    expect(f.rejectedOption).toBe('Flutter');
+    expect(f.chosenOption).toBe('React Native');
+    expect(f.readAs).toBeNull();
+
+    const typo = await mod.checkAgainstDecisionsAction({ text: 'Rewrite the driver app in Fluter' });
+    expect(typo.agentInstruction).toBe('SUGGEST_REVIEW_FIRST');
+    expect(typo.findings[0].readAs).toEqual({ written: 'Fluter', option: 'Flutter' });
+
+    const fine = await mod.checkAgainstDecisionsAction({ text: 'Fix typo in the README' });
+    expect(fine.agentInstruction).toBe('PROCEED');
   });
 
   it('rejects empty decisions with a useful message', async () => {

@@ -128,14 +128,27 @@ export function basicNormalize(text) {
     .trim();
 }
 
+// Every canonical term and variant with its spaces, dots and dashes taken out, so "Graph-QL",
+// "Mongo-DB" and "web-sockets" find the same canonical name as "graphql" or "mongodb".
+const COLLAPSED = new Map([
+  ...Object.keys(ALIASES).map((c) => [c, c]),
+  ...ALIAS_PAIRS.map(([variant, canonical]) => [variant.replace(/[\s.-]+/g, ''), canonical]),
+]);
+
+function applyAliases(s) {
+  let out = s;
+  for (const [re, canonical] of ALIAS_REGEXES) out = out.replace(re, `$1${canonical}`);
+  return out;
+}
+
 /** basicNormalize + alias canonicalisation. */
 export function normalize(text) {
-  let s = basicNormalize(text);
-  for (const [re, canonical] of ALIAS_REGEXES) {
-    s = s.replace(re, `$1${canonical}`);
-  }
-  // hyphenated words become separate tokens after aliasing (so "multi-tenant" could alias first)
-  return s.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  let s = applyAliases(basicNormalize(text));
+  // punctuation-collapsed pass: a dotted or dashed word that is a known name once joined
+  s = s.replace(/[a-z0-9]+(?:[.-][a-z0-9]+)+/g, (w) => COLLAPSED.get(w.replace(/[.-]/g, '')) || w);
+  // hyphenated words become separate tokens after aliasing (so "multi-tenant" could alias first),
+  // then aliases run again for the words that split ("graph-ql" -> "graph ql" -> "graphql")
+  return applyAliases(s.replace(/-/g, ' ').replace(/\s+/g, ' ').trim());
 }
 
 export function tokenize(text) {
