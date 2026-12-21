@@ -73,6 +73,7 @@ export async function checkIssue(key, opts = {}) {
     title: issue.summary,
     url: issue.url,
     project: issue.project,
+    issueType: issue.issueType || '',
     status: issue.status,
     statusCategory: issue.statusCategory,
     checkedAt: new Date().toISOString(),

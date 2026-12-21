@@ -56,6 +56,7 @@ modules:
         - supersede-decision
         - list-conflicts
         - import-page
+        - find-past-fixes
       followUpPrompt: Suggest one short next step, such as checking a related issue,
         opening the source decision, or proposing a superseding decision.
   rovo:mcp:
@@ -67,6 +68,7 @@ modules:
         - check-against-decisions
         - record-decision
         - list-conflicts
+        - find-past-fixes
 
   action:
     - key: search-decisions
@@ -257,6 +259,24 @@ modules:
           required: false
           description: Confluence page id. Leave empty to use the page the user is viewing.
 
+    - key: find-past-fixes
+      name: Find past fixes
+      function: action-past-fixes
+      actionVerb: GET
+      description: Before fixing a bug, find resolved bugs that look like the same one and whether their fix held (reverted pull request, reopened, regression). Returns matches, revert PRs and an agentInstruction.
+      inputs:
+        text:
+          title: Bug description
+          type: string
+          required: false
+          description: The bug in plain language, ideally with the error message or exception name.
+            Leave empty to use the current Jira issue.
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: A Jira bug to look up instead of text, for example PROJ-42
+
   # ------------------------------------------------------------------ Events
   trigger:
     - key: issue-events
@@ -302,6 +322,8 @@ modules:
       handler: index.listConflictsAction
     - key: action-import-page
       handler: index.importPageAction
+    - key: action-past-fixes
+      handler: index.findPastFixesAction
 
 resources:
   - key: issue-ui

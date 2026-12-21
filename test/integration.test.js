@@ -61,8 +61,73 @@ function adfText(text) {
 }
 
 let adminUser = true;
+const changelogs = new Map();
+const hiddenFromUser = new Set();
+const prsByIssueId = new Map();
+let twgFails = false;
+const createdLinks = [];
 
-async function jira(path, opts = {}) {
+// A tiny JQL evaluator for the clauses Precedent writes.
+function splitTop(jql, sep) {
+  const parts = [];
+  let depth = 0;
+  let quote = false;
+  let cur = '';
+  for (let i = 0; i < jql.length; i++) {
+    const ch = jql[i];
+    if (ch === '\\') {
+      cur += ch + jql[++i];
+      continue;
+    }
+    if (ch === '"') quote = !quote;
+    if (!quote && ch === '(') depth++;
+    if (!quote && ch === ')') depth--;
+    if (!quote && depth === 0 && jql.slice(i, i + sep.length) === sep) {
+      parts.push(cur.trim());
+      cur = '';
+      i += sep.length - 1;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+const unq = (v) => v.trim().replace(/^"|"$/g, '').replace(/\\"/g, '"');
+function matchClause(issue, clause) {
+  const f = issue.fields;
+  let c = clause.trim();
+  if (c.startsWith('(') && c.endsWith(')')) c = c.slice(1, -1);
+  const ors = splitTop(c, ' OR ');
+  if (ors.length > 1) return ors.some((o) => matchClause(issue, o));
+  let m;
+  if ((m = /^key in \((.*)\)$/.exec(c))) return m[1].split(',').map(unq).includes(issue.key);
+  if ((m = /^key != (.*)$/.exec(c))) return issue.key !== unq(m[1]);
+  if ((m = /^project != (.*)$/.exec(c))) return f.project.key !== unq(m[1]);
+  if ((m = /^statusCategory (=|!=) Done$/i.exec(c))) return (f.status.statusCategory.key === 'done') === (m[1] === '=');
+  if ((m = /^issuetype in \((.*)\)$/.exec(c))) return m[1].split(',').map(unq).includes(f.issuetype.name);
+  if ((m = /^parent = (.*)$/.exec(c))) return f.parent?.key === unq(m[1]);
+  if ((m = /^text ~ (.*)$/.exec(c))) {
+    const needle = unq(m[1]).replace(/^"|"$/g, '').toLowerCase();
+    const hay = `${f.summary} ${JSON.stringify(f.description)}`.toLowerCase();
+    return needle.split(/\s+/).every((w) => hay.includes(w));
+  }
+  return true; // dates and anything else: not filtered
+}
+function runJql(jql) {
+  const where = jql.split(/ ORDER BY /i)[0];
+  return [...issues.values()].filter((i) => splitTop(where, ' AND ').every((c) => matchClause(i, c)));
+}
+
+async function jira(path, opts = {}, asUser = false) {
+  if (path.startsWith('/rest/api/3/status')) return response([{ id: '1', name: 'To Do', statusCategory: { key: 'new' } }, { id: '3', name: 'Done', statusCategory: { key: 'done' } }, { id: '4', name: 'Reopened', statusCategory: { key: 'new' } }]);
+  if (path.startsWith('/rest/api/3/field')) return response([{ id: 'customfield_10001', name: 'Team', custom: true, schema: { custom: 'com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team' } }]);
+  if (path.startsWith('/rest/api/3/issueLink')) {
+    createdLinks.push(JSON.parse(opts.body));
+    return response({}, 201);
+  }
+  let cl = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/changelog/.exec(path);
+  if (cl) return response({ values: changelogs.get(cl[1]) || [] });
   if (path.startsWith('/rest/api/3/serverInfo')) return response({ baseUrl: 'https://example.atlassian.net' });
   if (path.startsWith('/rest/api/3/mypermissions'))
     return response({ permissions: { ADMINISTER: { havePermission: adminUser }, ADMINISTER_PROJECTS: { havePermission: false } } });
@@ -77,8 +142,12 @@ async function jira(path, opts = {}) {
     return response({ id: String(comments.length) }, 201);
   }
   m = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)/.exec(path);
-  if (m) return issues.has(m[1]) ? response(issues.get(m[1])) : response({}, 404);
-  if (path.startsWith('/rest/api/3/search/jql')) return response({ issues: [...issues.values()] });
+  if (m) return issues.has(m[1]) && !(asUser && hiddenFromUser.has(m[1])) ? response(issues.get(m[1])) : response({}, 404);
+  if (path.startsWith('/rest/api/3/search/jql')) {
+    const params = new URLSearchParams(path.split('?')[1]);
+    const found = runJql(params.get('jql') || '').filter((i) => !(asUser && hiddenFromUser.has(i.key)));
+    return response({ issues: found.slice(0, Number(params.get('maxResults')) || 50) });
+  }
   return response({ error: 'unmocked ' + path }, 500);
 }
 
@@ -93,17 +162,24 @@ async function confluence(path) {
 }
 
 vi.mock('@forge/api', () => {
-  const requester = {
-    requestJira: (path, opts) => jira(String(path), opts),
-    requestConfluence: (path, opts) => confluence(String(path), opts),
-    requestTeamworkGraph: async (query) => {
-      if (query.includes('LinkedExternalPullRequests'))
-        return response({ data: { jiraWorkItemLinkedExternalPullRequests: { edges: [{ node: { __typename: 'ExternalPullRequest', title: 'Add Firebase SDK', url: 'https://git.example/pr/7', status: 'OPEN' } }] } } });
+  const make = (asUser) => ({
+    requestJira: (path, opts) => jira(String(path), opts, asUser),
+    requestConfluence: (path, opts) => confluence(String(path), opts, asUser),
+    requestTeamworkGraph: async (query, variables) => {
+      if (twgFails) throw new Error('User is not permitted to query this organization');
+      if (query.includes('LinkedExternalPullRequests')) {
+        const issueId = String(variables?.id || '').split('/').pop();
+        const prs = prsByIssueId.get(issueId) || [{ title: 'Add Firebase SDK', url: 'https://git.example/pr/7', status: 'OPEN' }];
+        return response({ data: { jiraWorkItemLinkedExternalPullRequests: { edges: prs.map((p) => ({ node: { __typename: 'ExternalPullRequest', ...p } })) } } });
+      }
+      if (query.includes('jiraWorkItemHierarchy')) return response({ data: { jiraWorkItemHierarchy: { edges: [] } } });
       return response({ data: { owners: { edges: [{ node: { __typename: 'AtlassianUser', accountId: 'u1', name: 'Priya Shah' } }] }, contributors: { edges: [] } } });
     },
-  };
+  });
+  const app = make(false);
+  const user = make(true);
   const route = (strings, ...values) => strings.reduce((acc, s, i) => acc + s + (i < values.length ? String(values[i]) : ''), '');
-  return { default: { asApp: () => requester, asUser: () => requester }, route, getAppContext: () => ({ appAri: 'ari:cloud:ecosystem::app/abc-123' }) };
+  return { default: { asApp: () => app, asUser: () => user }, route, getAppContext: () => ({ appAri: 'ari:cloud:ecosystem::app/abc-123' }) };
 });
 
 vi.mock('@forge/resolver', () => ({
@@ -128,10 +204,27 @@ const resolvers = mod.handler;
 const call = (name, payload = {}, context = {}) => resolvers[name]({ payload, context: { accountId: 'acc-1', cloudId: 'cloud-1', ...context } });
 
 function addIssue(key, summary, description, extra = {}) {
+  const done = extra.done === true;
   issues.set(key, {
-    id: String(10000 + issues.size),
+    id: issues.get(key)?.id || String(10000 + issues.size),
     key,
-    fields: { summary, description: adfText(description), labels: extra.labels || [], components: [], issuetype: { name: 'Story' }, project: { key: key.split('-')[0] }, status: { name: 'To Do', statusCategory: { key: 'new' } } },
+    fields: {
+      summary,
+      description: adfText(description),
+      labels: extra.labels || [],
+      components: (extra.components || []).map((name) => ({ name })),
+      issuetype: { name: extra.type || 'Story' },
+      project: { key: key.split('-')[0], name: `${key.split('-')[0]} project` },
+      status: done ? { id: '3', name: 'Done', statusCategory: { key: 'done' } } : { id: '1', name: 'To Do', statusCategory: { key: 'new' } },
+      created: extra.created || '2026-12-01T10:00:00.000+0000',
+      updated: extra.updated || '2026-12-01T10:00:00.000+0000',
+      ...(done ? { resolutiondate: extra.resolved || '2026-09-01T10:00:00.000+0000', resolution: { name: 'Done' } } : {}),
+      assignee: extra.assignee ? { accountId: extra.assignee.toLowerCase(), displayName: extra.assignee } : null,
+      reporter: { accountId: 'rep', displayName: 'Reporter' },
+      issuelinks: extra.links || [],
+      ...(extra.parent ? { parent: { key: extra.parent } } : {}),
+      ...(extra.team ? { customfield_10001: { id: 't1', name: extra.team, title: extra.team } } : {}),
+    },
   });
 }
 
@@ -143,6 +236,11 @@ beforeEach(() => {
   pages.clear();
   confluenceInstalled = true;
   adminUser = true;
+  changelogs.clear();
+  hiddenFromUser.clear();
+  prsByIssueId.clear();
+  twgFails = false;
+  createdLinks.length = 0;
   resetConfluenceProbe();
   resetPermissionCache();
 });
@@ -472,5 +570,103 @@ describe('Phase 1: governance', () => {
     const accepted = await call('acceptProposal', { id: sup.decision.id });
     expect(accepted.ok).toBe(true);
     expect((await call('getDecisionDetail', { id: d.id })).decision.status).toBe('superseded');
+  });
+});
+
+describe('Phase 2: Fixed before?', () => {
+  function seedPastBugs() {
+    addIssue('APP-1', 'Session expires early in driver app', 'TokenExpiredError thrown in refreshToken (auth.ts) when the access token refresh races with a request.', {
+      type: 'Bug', done: true, components: ['auth'], assignee: 'Dana Lee', resolved: '2026-09-01T10:00:00.000+0000',
+    });
+    addIssue('APP-2', 'Checkout returns 500 for Amex cards', 'Payment step returns HTTP 500 when an Amex card is used.', { type: 'Bug', done: true, components: ['checkout'] });
+    addIssue('SEC-3', 'Admin console idle timeout too short', 'Admin console shows TokenExpiredError after 30 minutes idle; the idle timeout should be 8 hours.', { type: 'Bug', done: true, components: ['admin'] });
+    // the APP-1 fix was reverted, and the bug was reopened once
+    prsByIssueId.set(issues.get('APP-1').id, [
+      { title: 'Fix token refresh race', url: 'https://git.example/pr/41', status: 'MERGED' },
+      { title: 'Revert "Fix token refresh race"', url: 'https://git.example/pr/44', status: 'MERGED' },
+    ]);
+    changelogs.set('APP-1', [
+      { created: '2026-08-01T10:00:00.000+0000', items: [{ field: 'status', fromString: 'To Do', toString: 'Done', from: '1', to: '3' }] },
+      { created: '2026-08-20T10:00:00.000+0000', items: [{ field: 'status', fromString: 'Done', toString: 'Reopened', from: '3', to: '4' }] },
+    ]);
+  }
+
+  it('finds the same bug fixed before, as keys only, and shows it to the viewer with its outcome', async () => {
+    seedPastBugs();
+    addIssue('APP-9', 'Users logged out every few minutes on mobile', 'After the 4.2 release the driver app logs users out. TokenExpiredError from auth.ts refreshToken.', { type: 'Bug', components: ['auth'] });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'APP-9' } });
+
+    const stored = store.get('fixes:APP-9');
+    expect(stored.matches[0]).toMatchObject({ key: 'APP-1', likely: true });
+    expect(JSON.stringify(stored)).not.toContain('Session expires'); // no content stored, keys and scores only
+    expect(stored.expiresAt).toBeTruthy();
+    expect(comments).toHaveLength(0); // the revert comment is off by default
+
+    const view = await call('getPastFixes', {}, { extension: { issue: { key: 'APP-9' } } });
+    const top = view.matches[0];
+    expect(top).toMatchObject({ key: 'APP-1', likely: true, fixedBy: 'Dana Lee', sameProject: true });
+    expect(top.outcome.state).toBe('reverted');
+    expect(top.outcome.revertPrs[0].url).toBe('https://git.example/pr/44');
+    expect(top.outcome.evidence.join(' ')).toMatch(/Reopened 2026-08-20/);
+
+    const status = await mod.issueContextStatus({ extension: { issue: { key: 'APP-9' } } });
+    expect(status.status.value.label).toBe('Fix was reverted');
+  });
+
+  it('never shows a past bug the viewer cannot open, not even as a lozenge', async () => {
+    seedPastBugs();
+    hiddenFromUser.add('APP-1');
+    hiddenFromUser.add('SEC-3');
+    addIssue('APP-10', 'Users logged out every few minutes on mobile', 'TokenExpiredError from auth.ts refreshToken.', { type: 'Bug', components: ['auth'] });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'APP-10' } });
+    expect(store.get('fixes:APP-10').matches.length).toBeGreaterThan(0);
+    const view = await call('getPastFixes', {}, { extension: { issue: { key: 'APP-10' } } });
+    expect(view.matches.map((m) => m.key)).not.toContain('APP-1');
+    expect(JSON.stringify(view)).not.toMatch(/APP-1\b|SEC-3/);
+    const status = await mod.issueContextStatus({ extension: { issue: { key: 'APP-10' } } });
+    expect(status.status.value.label).not.toMatch(/Fix/);
+  });
+
+  it('still returns past bugs and reopen history when Teamwork Graph refuses', async () => {
+    seedPastBugs();
+    twgFails = true;
+    addIssue('APP-11', 'Users logged out every few minutes', 'TokenExpiredError from auth.ts refreshToken.', { type: 'Bug', components: ['auth'] });
+    const res = await mod.findPastFixesAction({ issueKey: 'APP-11' }, { cloudId: 'cloud-1', principal: { accountId: 'acc-1' } });
+    expect(res.matches[0]).toMatchObject({ key: 'APP-1', likelySameBug: true, outcome: 'reopened' });
+    expect(res.agentInstruction).toBe('READ_WHY_THE_FIX_DID_NOT_HOLD');
+    expect(res.summary).toMatch(/did not hold/);
+  });
+
+  it('answers coding agents from free text, as the user', async () => {
+    seedPastBugs();
+    const res = await mod.findPastFixesAction({ text: 'Driver app session expires: TokenExpiredError in refreshToken (auth.ts)' }, { cloudId: 'cloud-1' });
+    expect(res.matches[0].key).toBe('APP-1');
+    expect(res.agentInstruction).toBe('INSPECT_REVERT_BEFORE_REAPPLYING');
+    expect(res.matches[0].revertPullRequests[0].title).toMatch(/^Revert/);
+  });
+
+  it('comments on a new bug only for a same-project fix that did not hold, and only when turned on', async () => {
+    seedPastBugs();
+    await call('saveSettings', { revertComment: true });
+    addIssue('APP-12', 'Users logged out every few minutes on mobile', 'TokenExpiredError from auth.ts refreshToken after the release.', { type: 'Bug', components: ['auth'] });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'APP-12' } });
+    const mine = comments.filter((c) => c.key === 'APP-12');
+    expect(mine).toHaveLength(1);
+    expect(JSON.stringify(mine[0].body)).toMatch(/fixed before/);
+    // a second event never comments twice
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'APP-12' } });
+    expect(comments.filter((c) => c.key === 'APP-12')).toHaveLength(1);
+
+    // a bug in another project whose best match is APP-1 stays panel-only
+    addIssue('OPS-1', 'Users logged out every few minutes on mobile', 'TokenExpiredError from auth.ts refreshToken after the release.', { type: 'Bug', components: ['auth'] });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'OPS-1' } });
+    expect(comments.filter((c) => c.key === 'OPS-1')).toHaveLength(0);
+  });
+
+  it('leaves stories alone', async () => {
+    seedPastBugs();
+    addIssue('APP-13', 'Users logged out every few minutes on mobile', 'TokenExpiredError from auth.ts refreshToken.', { type: 'Story' });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'APP-13' } });
+    expect(store.has('fixes:APP-13')).toBe(false);
   });
 });

@@ -1,0 +1,805 @@
+{
+ "about": "Gate 1 for Fixed before?: 20 pairs that are the same bug reported twice, and 20 hard negatives (same component, shared generic words such as 500, timeout, crash, upload). A hard negative must never score as likely the same bug.",
+ "pairs": [
+  {
+   "id": 1,
+   "same": true,
+   "current": {
+    "summary": "Users logged out every few minutes on mobile",
+    "description": "After the 4.2 release the driver app logs users out. Logs show TokenExpiredError from auth.ts refreshToken.",
+    "components": [
+     "auth"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-1",
+    "summary": "Session expires early in driver app",
+    "description": "TokenExpiredError thrown in refreshToken (auth.ts) when the access token refresh races with a request.",
+    "components": [
+     "auth"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 2,
+   "same": true,
+   "current": {
+    "summary": "Checkout returns 502 when inventory is slow",
+    "description": "Checkout calls inventory synchronously; when inventory latency spikes checkout gets HTTP 502 from the gateway. ECONNRESET in checkout-service logs.",
+    "components": [
+     "checkout"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-2",
+    "summary": "502 Bad Gateway on checkout during inventory slowness",
+    "description": "ECONNRESET between checkout and inventory under load; gateway returns 502.",
+    "components": [
+     "checkout"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 3,
+   "same": true,
+   "current": {
+    "summary": "Duplicate order emails sent after payment retry",
+    "description": "When the Stripe webhook retries, customers get two confirmation emails.",
+    "components": [
+     "payments"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-3",
+    "summary": "Customers receive duplicate order confirmation emails",
+    "description": "Stripe webhook retry triggers the confirmation email twice; idempotency key missing.",
+    "components": [
+     "payments"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 4,
+   "same": true,
+   "current": {
+    "summary": "CSV export cuts off at 10,000 rows",
+    "description": "Exporting shipments to CSV stops at 10000 rows without warning.",
+    "components": [
+     "reporting"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-4",
+    "summary": "Shipment CSV export truncated",
+    "description": "Export only contains the first 10000 rows of shipments.",
+    "components": [
+     "reporting"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 5,
+   "same": true,
+   "current": {
+    "summary": "Timezone wrong on delivery window for Australian customers",
+    "description": "Delivery windows show UTC instead of the customer's timezone (Australia/Sydney).",
+    "components": [
+     "delivery"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-5",
+    "summary": "Delivery window displayed in UTC",
+    "description": "Customers in Sydney see delivery window times in UTC, not their local timezone.",
+    "components": [
+     "delivery"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 6,
+   "same": true,
+   "current": {
+    "summary": "Search returns no results for SKUs with dashes",
+    "description": "Searching for SKU AB-1234 finds nothing; the Elasticsearch tokenizer splits on the dash.",
+    "components": [
+     "search"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-6",
+    "summary": "SKU search fails for hyphenated SKUs",
+    "description": "Elasticsearch standard tokenizer splits hyphenated SKU codes so exact SKU search returns nothing.",
+    "components": [
+     "search"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 7,
+   "same": true,
+   "current": {
+    "summary": "NullPointerException in RouteOptimizer when depot has no vehicles",
+    "description": "java.lang.NullPointerException at RouteOptimizer.assignVehicles(RouteOptimizer.java:142)",
+    "components": [
+     "routing"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-7",
+    "summary": "Route planning crashes for empty depot",
+    "description": "NullPointerException at RouteOptimizer.assignVehicles(RouteOptimizer.java:142) when a depot has zero vehicles.",
+    "components": [
+     "routing"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 8,
+   "same": true,
+   "current": {
+    "summary": "Password reset link expired immediately",
+    "description": "Reset links say expired as soon as they are opened. ERR_RESET_TOKEN_EXPIRED in the logs.",
+    "components": [
+     "auth"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-8",
+    "summary": "Reset password token invalid on first click",
+    "description": "Users get ERR_RESET_TOKEN_EXPIRED right after requesting a reset; clock skew between services.",
+    "components": [
+     "auth"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 9,
+   "same": true,
+   "current": {
+    "summary": "Push notifications not delivered on Android 14",
+    "description": "Driver app push notifications stopped arriving on Android 14 devices.",
+    "components": [
+     "mobile"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-9",
+    "summary": "Android 14 push notifications missing",
+    "description": "After the Android 14 update drivers stopped receiving push notifications; missing POST_NOTIFICATIONS permission.",
+    "components": [
+     "mobile"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 10,
+   "same": true,
+   "current": {
+    "summary": "Invoice PDF shows wrong VAT rate for Germany",
+    "description": "German invoices show 16% VAT instead of 19%.",
+    "components": [
+     "billing"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-10",
+    "summary": "Incorrect German VAT on invoice PDFs",
+    "description": "VAT rate for Germany is still 16% on the invoice PDF, should be 19%.",
+    "components": [
+     "billing"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 11,
+   "same": true,
+   "current": {
+    "summary": "Map tiles fail to load in partner portal",
+    "description": "Partner portal shipment map shows grey tiles; Mapbox returns 401 Unauthorized.",
+    "components": [
+     "portal"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-11",
+    "summary": "Shipment map grey in partner portal",
+    "description": "Mapbox token expired, map tiles return 401 Unauthorized in the partner portal.",
+    "components": [
+     "portal"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 12,
+   "same": true,
+   "current": {
+    "summary": "Barcode scanner app crashes when camera permission denied",
+    "description": "Warehouse scanner crashes on launch if camera permission is denied. SecurityException in CameraManager.",
+    "components": [
+     "scanner"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-12",
+    "summary": "Scanner crash without camera permission",
+    "description": "SecurityException from CameraManager when the warehouse scanner opens and camera access was denied.",
+    "components": [
+     "scanner"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 13,
+   "same": true,
+   "current": {
+    "summary": "Rate limit errors from carrier API during peak",
+    "description": "DHL tracking sync gets HTTP 429 Too Many Requests at the 9am peak.",
+    "components": [
+     "tracking"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-13",
+    "summary": "DHL tracking sync hits 429",
+    "description": "Carrier API (DHL) returns 429 too many requests during the morning tracking sync.",
+    "components": [
+     "tracking"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 14,
+   "same": true,
+   "current": {
+    "summary": "Memory leak in tracking websocket server",
+    "description": "Tracking websocket server memory grows until OOM; connections are not cleaned up on disconnect.",
+    "components": [
+     "tracking"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-14",
+    "summary": "Websocket server OOM after a day",
+    "description": "Tracking websocket server leaks memory because disconnected connections are never removed; OOM kill.",
+    "components": [
+     "tracking"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 15,
+   "same": true,
+   "current": {
+    "summary": "Login with SSO loops back to login page",
+    "description": "SAML SSO login redirects back to the login page in Safari; cookie SameSite issue.",
+    "components": [
+     "auth"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-15",
+    "summary": "SSO redirect loop in Safari",
+    "description": "Safari drops the session cookie (SameSite=None missing) so SAML SSO login loops back to the login page.",
+    "components": [
+     "auth"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 16,
+   "same": true,
+   "current": {
+    "summary": "Report totals off by one cent",
+    "description": "Monthly revenue report totals differ by one cent from invoices because of floating point rounding.",
+    "components": [
+     "reporting"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-16",
+    "summary": "Revenue report rounding error",
+    "description": "Floating point rounding makes monthly revenue report totals one cent off from invoice totals.",
+    "components": [
+     "reporting"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 17,
+   "same": true,
+   "current": {
+    "summary": "Upload of proof-of-delivery photos fails over 10 MB",
+    "description": "Drivers can't upload POD photos larger than 10 MB; the S3 presigned URL returns 413.",
+    "components": [
+     "mobile"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-17",
+    "summary": "Large proof of delivery photo upload fails",
+    "description": "Proof-of-delivery photos above 10 MB fail with 413 Payload Too Large on upload.",
+    "components": [
+     "mobile"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 18,
+   "same": true,
+   "current": {
+    "summary": "Slow dashboard load for large tenants",
+    "description": "Ops dashboard takes 40s for tenants with over 5,000 drivers; N+1 queries on driver status.",
+    "components": [
+     "dashboard"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-18",
+    "summary": "Ops dashboard slow for big tenants",
+    "description": "N+1 queries loading driver status make the ops dashboard very slow for tenants with thousands of drivers.",
+    "components": [
+     "dashboard"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 19,
+   "same": true,
+   "current": {
+    "summary": "Address autocomplete suggests wrong country",
+    "description": "Address autocomplete in checkout suggests US addresses for UK users; the country restriction is missing in the Google Places request.",
+    "components": [
+     "checkout"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-19",
+    "summary": "UK users see US address suggestions",
+    "description": "Google Places autocomplete request has no country restriction, so UK customers get US address suggestions in checkout.",
+    "components": [
+     "checkout"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 20,
+   "same": true,
+   "current": {
+    "summary": "Cron job sends daily digest twice",
+    "description": "Daily digest email sent twice since we scaled the worker to 2 replicas; no distributed lock.",
+    "components": [
+     "notifications"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-20",
+    "summary": "Duplicate daily digest emails",
+    "description": "With two worker replicas both run the daily digest cron; it needs a distributed lock.",
+    "components": [
+     "notifications"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 21,
+   "same": false,
+   "current": {
+    "summary": "Checkout returns 500 when coupon code is empty",
+    "description": "Submitting checkout with an empty coupon field returns HTTP 500.",
+    "components": [
+     "checkout"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-21",
+    "summary": "Checkout returns 500 for Amex cards",
+    "description": "Payment step returns HTTP 500 when an Amex card is used; Stripe API version mismatch.",
+    "components": [
+     "checkout"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 22,
+   "same": false,
+   "current": {
+    "summary": "Login times out on slow networks",
+    "description": "Login request times out after 10s on 3G.",
+    "components": [
+     "auth"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-22",
+    "summary": "Report generation times out",
+    "description": "Monthly report generation times out after 30s for big tenants.",
+    "components": [
+     "reporting"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 23,
+   "same": false,
+   "current": {
+    "summary": "Driver app crashes on logout",
+    "description": "App crashes when tapping logout on iOS 17.",
+    "components": [
+     "mobile"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-23",
+    "summary": "Driver app crashes when opening map",
+    "description": "App crashes when opening the map screen on Android with no GPS.",
+    "components": [
+     "mobile"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 24,
+   "same": false,
+   "current": {
+    "summary": "Wrong currency symbol on invoices for Switzerland",
+    "description": "Swiss invoices show the EUR symbol instead of CHF.",
+    "components": [
+     "billing"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-24",
+    "summary": "Invoice PDF shows wrong VAT rate for Germany",
+    "description": "German invoices show 16% VAT instead of 19%.",
+    "components": [
+     "billing"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 25,
+   "same": false,
+   "current": {
+    "summary": "Search results slow for long queries",
+    "description": "Search takes 8s for queries longer than 10 words.",
+    "components": [
+     "search"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-25",
+    "summary": "SKU search fails for hyphenated SKUs",
+    "description": "Elasticsearch standard tokenizer splits hyphenated SKU codes.",
+    "components": [
+     "search"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 26,
+   "same": false,
+   "current": {
+    "summary": "Push notifications show wrong driver name",
+    "description": "Notification text uses the previous driver's name after reassignment.",
+    "components": [
+     "mobile"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-26",
+    "summary": "Android 14 push notifications missing",
+    "description": "Drivers stopped receiving push notifications after Android 14.",
+    "components": [
+     "mobile"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 27,
+   "same": false,
+   "current": {
+    "summary": "CSV import rejects files with BOM",
+    "description": "Importing a customer CSV with a UTF-8 BOM fails with 'invalid header'.",
+    "components": [
+     "reporting"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-27",
+    "summary": "Shipment CSV export truncated",
+    "description": "Export only contains the first 10000 rows of shipments.",
+    "components": [
+     "reporting"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 28,
+   "same": false,
+   "current": {
+    "summary": "Session cookie not secure on staging",
+    "description": "Staging sets the session cookie without the Secure flag.",
+    "components": [
+     "auth"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-28",
+    "summary": "SSO redirect loop in Safari",
+    "description": "Safari drops the session cookie so SAML SSO login loops.",
+    "components": [
+     "auth"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 29,
+   "same": false,
+   "current": {
+    "summary": "Error 404 on partner API docs link",
+    "description": "The docs link in the partner portal footer returns 404.",
+    "components": [
+     "portal"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-29",
+    "summary": "Partner API returns 404 for archived shipments",
+    "description": "GET /shipments/{id} returns 404 Not Found for archived shipments instead of the archived record.",
+    "components": [
+     "portal"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 30,
+   "same": false,
+   "current": {
+    "summary": "TypeError when saving empty profile",
+    "description": "TypeError: cannot read properties of undefined (reading 'name') when saving a profile with no name.",
+    "components": [
+     "web"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-30",
+    "summary": "TypeError in route map tooltip",
+    "description": "TypeError: cannot read properties of undefined (reading 'lat') when hovering a stop without coordinates.",
+    "components": [
+     "web"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 31,
+   "same": false,
+   "current": {
+    "summary": "Email verification link broken in Outlook",
+    "description": "Outlook safe links break the verification URL.",
+    "components": [
+     "auth"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-31",
+    "summary": "Password reset link expired immediately",
+    "description": "Reset links say expired as soon as they are opened.",
+    "components": [
+     "auth"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 32,
+   "same": false,
+   "current": {
+    "summary": "Dashboard chart colours wrong in dark mode",
+    "description": "Ops dashboard charts are unreadable in dark mode.",
+    "components": [
+     "dashboard"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-32",
+    "summary": "Ops dashboard slow for big tenants",
+    "description": "N+1 queries loading driver status make the ops dashboard slow.",
+    "components": [
+     "dashboard"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 33,
+   "same": false,
+   "current": {
+    "summary": "Payment webhook signature verification fails",
+    "description": "Stripe webhook signature check fails after rotating the secret.",
+    "components": [
+     "payments"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-33",
+    "summary": "Customers receive duplicate order confirmation emails",
+    "description": "Stripe webhook retry triggers the confirmation email twice.",
+    "components": [
+     "payments"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 34,
+   "same": false,
+   "current": {
+    "summary": "Map shows depots in the sea",
+    "description": "Depot markers are placed in the ocean because lat and lng are swapped.",
+    "components": [
+     "portal"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-34",
+    "summary": "Shipment map grey in partner portal",
+    "description": "Mapbox token expired, map tiles return 401 in the partner portal.",
+    "components": [
+     "portal"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 35,
+   "same": false,
+   "current": {
+    "summary": "Upload fails for HEIC photos",
+    "description": "iPhone HEIC photos fail to upload as proof of delivery; unsupported format.",
+    "components": [
+     "mobile"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-35",
+    "summary": "Large proof of delivery photo upload fails",
+    "description": "Photos above 10 MB fail with 413 Payload Too Large.",
+    "components": [
+     "mobile"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 36,
+   "same": false,
+   "current": {
+    "summary": "Timeout connecting to Redis in staging",
+    "description": "ETIMEDOUT connecting to Redis after the staging VPC change.",
+    "components": [
+     "infra"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-36",
+    "summary": "Checkout 502 during inventory slowness",
+    "description": "ECONNRESET between checkout and inventory under load; gateway returns 502.",
+    "components": [
+     "checkout"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 37,
+   "same": false,
+   "current": {
+    "summary": "Daily digest email has broken images",
+    "description": "Images in the daily digest email don't render in Gmail.",
+    "components": [
+     "notifications"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-37",
+    "summary": "Duplicate daily digest emails",
+    "description": "With two worker replicas both run the daily digest cron.",
+    "components": [
+     "notifications"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 38,
+   "same": false,
+   "current": {
+    "summary": "Rate limit too strict for internal tools",
+    "description": "The internal admin tool hits our own API rate limit (429) when bulk editing.",
+    "components": [
+     "platform"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-38",
+    "summary": "DHL tracking sync hits 429",
+    "description": "Carrier API (DHL) returns 429 too many requests during the morning sync.",
+    "components": [
+     "tracking"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 39,
+   "same": false,
+   "current": {
+    "summary": "Report totals missing refunds",
+    "description": "Monthly revenue report ignores refunds issued after month end.",
+    "components": [
+     "reporting"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-39",
+    "summary": "Revenue report rounding error",
+    "description": "Floating point rounding makes monthly revenue report totals one cent off.",
+    "components": [
+     "reporting"
+    ],
+    "resolved": "2026-08-01"
+   }
+  },
+  {
+   "id": 40,
+   "same": false,
+   "current": {
+    "summary": "Scanner app battery drain",
+    "description": "Warehouse scanner app drains the battery in 3 hours because the camera stays on in the background.",
+    "components": [
+     "scanner"
+    ]
+   },
+   "candidate": {
+    "key": "OLD-40",
+    "summary": "Scanner crash without camera permission",
+    "description": "SecurityException from CameraManager when camera access was denied.",
+    "components": [
+     "scanner"
+    ],
+    "resolved": "2026-08-01"
+   }
+  }
+ ]
+}

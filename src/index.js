@@ -8,4 +8,5 @@ export {
   supersedeDecisionAction,
   listConflictsAction,
   importPageAction,
+  findPastFixesAction,
 } from './actions.js';

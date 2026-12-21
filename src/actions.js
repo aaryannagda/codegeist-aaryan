@@ -6,6 +6,7 @@ import { getDecision, listChecks, listDecisions } from './store/index.js';
 import { checkIssue, checkProposal, openConflicts } from './services/checker.js';
 import { createDecision, searchDecisions, supersedeDecision } from './services/decisions.js';
 import { ledgerPermissions } from './services/permissions.js';
+import { pastFixesForText, pastFixesView } from './services/pastFixes.js';
 import { saveDecision } from './store/index.js';
 import { ingestPage } from './services/ingest.js';
 
@@ -228,5 +229,55 @@ export async function importPageAction(payload) {
   return {
     summary: res.decisions.length ? `Imported ${res.decisions.length} decision(s) from “${res.title}”.` : `No decisions found on “${res.title}”. Use /decision items or an ADR layout (Status, Considered options, Decision).`,
     decisions: res.decisions,
+  };
+}
+
+/** One instruction for coding agents about past fixes. */
+function pastFixInstruction(matches) {
+  if (matches.some((m) => m.likely && (m.outcome?.state === 'reverted' || m.outcome?.state === 'possible_revert'))) return 'INSPECT_REVERT_BEFORE_REAPPLYING';
+  if (matches.some((m) => m.likely && m.outcome?.state === 'reopened')) return 'READ_WHY_THE_FIX_DID_NOT_HOLD';
+  if (matches.some((m) => m.likely)) return 'READ_PAST_FIX_FIRST';
+  return 'PROCEED';
+}
+
+function pastFixOut(m) {
+  return {
+    key: m.key,
+    summary: m.summary,
+    url: m.url || null,
+    likelySameBug: Boolean(m.likely),
+    score: m.score,
+    reasons: m.reasons,
+    resolved: m.resolved || null,
+    fixedBy: m.fixedBy || null,
+    outcome: m.outcome?.state || 'unknown',
+    outcomeLabel: m.outcome?.label || null,
+    evidence: m.outcome?.evidence || [],
+    pullRequests: (m.outcome?.prs || []).map((p) => ({ title: p.title, url: p.url || null, status: p.status || null })),
+    revertPullRequests: (m.outcome?.revertPrs || []).map((p) => ({ title: p.title, url: p.url || null, kind: p.kind })),
+  };
+}
+
+export async function findPastFixesAction(payload, context) {
+  const cloudId = context?.cloudId || payload?.context?.cloudId || null;
+  const issueKey = payload.issueKey || (!payload.text ? issueKeyFromContext(payload) : null);
+  let res;
+  if (issueKey) res = await pastFixesView(String(issueKey).toUpperCase(), { cloudId });
+  else if (String(payload.text || '').trim()) res = await pastFixesForText(String(payload.text), { cloudId });
+  else return { summary: 'Describe the bug or give me an issue key.', agentInstruction: 'PROCEED', matches: [] };
+  const matches = res.matches.map(pastFixOut);
+  const likely = matches.filter((m) => m.likelySameBug);
+  const reverted = likely.filter((m) => m.outcome === 'reverted' || m.outcome === 'reopened');
+  let summary = 'No resolved bug looks like this one.';
+  if (likely.length) summary = `Looks like ${likely.map((m) => `${m.key} (${m.summary})`).join(', ')}, fixed before.`;
+  else if (matches.length) summary = `Similar resolved bugs: ${matches.map((m) => m.key).join(', ')}.`;
+  if (reverted.length) summary += ` The fix for ${reverted.map((m) => m.key).join(', ')} did not hold (${reverted.map((m) => m.outcomeLabel).join('; ')}).`;
+  if (res.openDuplicate) summary += ` ${res.openDuplicate.key} already reports it and is still open.`;
+  return {
+    summary,
+    agentInstruction: pastFixInstruction(res.matches),
+    target: issueKey || 'text',
+    matches,
+    openDuplicate: res.openDuplicate || null,
   };
 }

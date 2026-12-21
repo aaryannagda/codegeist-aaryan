@@ -21,6 +21,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, router } from '@forge/bridge';
 import { FindingCard, SmallButton, timeAgo } from './shared.jsx';
+import { PastFixesSection } from './sections.jsx';
 
 function IntentionalForm({ onSave, onCancel, busy }) {
   const [note, setNote] = useState('');
@@ -140,6 +141,7 @@ function App() {
 
   if (view.empty) {
     return (
+      <Stack space="space.200">
       <SectionMessage appearance="information" title="No decisions recorded yet">
         <Stack space="space.150">
           <Text>
@@ -153,6 +155,8 @@ function App() {
           </Inline>
         </Stack>
       </SectionMessage>
+      <PastFixesSection issueKey={view.issueKey} auto={false} />
+      </Stack>
     );
   }
 
@@ -243,6 +247,8 @@ function App() {
           <Text size="small" color="color.text.subtlest">From Teamwork Graph. Review these before they merge.</Text>
         </Stack>
       ) : null}
+
+      <PastFixesSection issueKey={issueKey} auto={(view.features?.bugTypes || []).includes(check.issueType)} />
 
       {acknowledged.length ? (
         <Stack space="space.100">

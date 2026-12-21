@@ -10,6 +10,7 @@ import { linkedPullRequests, pagePeople } from './services/graph.js';
 import { SAMPLE_PROPOSALS } from './engine/samples.js';
 import { getAppContext } from '@forge/api';
 import { NOT_ALLOWED, isAdmin, ledgerPermissions } from './services/permissions.js';
+import { pastFixesView } from './services/pastFixes.js';
 
 const resolver = new Resolver();
 
@@ -88,15 +89,27 @@ async function peopleFor(req, decisions) {
 resolver.define('getIssueView', async (req) => {
   const key = req.payload?.issueKey || req.context?.extension?.issue?.key;
   if (!key) return { error: 'No issue in context' };
-  const decisions = await listDecisions();
-  if (!decisions.length) return { empty: true, issueKey: key, ledgerPaths: ledgerPaths() };
+  const [decisions, settings] = await Promise.all([listDecisions(), getSettings()]);
+  const features = { bugTypes: settings.bugTypes || [], relatedTypes: settings.relatedTypes || [] };
+  if (!decisions.length) return { empty: true, issueKey: key, ledgerPaths: ledgerPaths(), features };
   // checkIssue returns the stored result when neither the issue nor the ledger changed
   const check = await checkIssue(key, { force: Boolean(req.payload?.force), actor: accountOf(req) });
   const findings = await enrichFindings(check.findings);
   const conflicting = openConflicts(check);
   const prs = conflicting.length ? await linkedPullRequests(cloudOf(req), check.issueId) : { items: [] };
   const people = conflicting.length ? await peopleFor(req, findings.filter((f) => conflicting.some((c) => c.decisionId === f.decisionId)).map((f) => f.decision)) : {};
-  return { issueKey: key, check: { ...check, findings }, prs, people, ledgerSize: decisions.length, ledgerPaths: ledgerPaths() };
+  return { issueKey: key, check: { ...check, findings }, prs, people, ledgerSize: decisions.length, ledgerPaths: ledgerPaths(), features };
+});
+
+// Fixed before? (loaded after the decision check, so the panel opens fast)
+resolver.define('getPastFixes', async (req) => {
+  const key = req.payload?.issueKey || req.context?.extension?.issue?.key;
+  if (!key) return { error: 'No issue in context' };
+  try {
+    return await pastFixesView(key, { cloudId: cloudOf(req), force: Boolean(req.payload?.force) });
+  } catch (e) {
+    return { error: `Could not look for past fixes: ${e.message}` };
+  }
 });
 
 resolver.define('recheckIssue', async (req) => {
