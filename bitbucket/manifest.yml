@@ -8,7 +8,9 @@ modules:
     - key: precedent-decision-check
       function: merge-check
       name: Precedent decision check
-      description: Fails when a pull request adopts an option your team rejected, or removes one it chose, according to the Precedent decision ledger in Jira.
+      description: Fails when a pull request adopts an option your team rejected, or
+        removes one it chose, according to the Precedent decision ledger in
+        Jira.
       triggers:
         - on-code-pushed
         - on-merge
@@ -38,11 +40,10 @@ permissions:
   external:
     fetch:
       backend:
-        # Forge web triggers, where Precedent's pull request check listens
-        - '*.hello.atlassian-dev.net'
+        - address: "*.hello.atlassian-dev.net"
 
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/ea516523-b0d0-4cfd-bd09-062944f76233
   runtime:
     name: nodejs24.x
     memoryMB: 256
