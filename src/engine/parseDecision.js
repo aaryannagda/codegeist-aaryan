@@ -123,7 +123,26 @@ export function parseDecisionSentence(sentence) {
   return { chosen, rejected: uniqueRejected, rationale, summary: text };
 }
 
-/** Parse "Option A: reason; Option B - reason" style input from forms and Rovo. */
+const AKA_RE = /\s*[(,]?\s*\b(?:aka|a\.k\.a\.?|also known as|also called)\b[:\s]*([^)]*)\)?/i;
+
+/**
+ * Split "Firebase Auth (aka Firebase Authentication, Google Identity Platform)" into the name
+ * and its other names. Also reads "a.k.a.", "also known as" and "also called".
+ * @param {string} raw
+ * @returns {{name: string, aliases: string[]}}
+ */
+export function splitAka(raw) {
+  const text = String(raw || '').trim();
+  const m = AKA_RE.exec(text);
+  if (!m) return { name: text, aliases: [] };
+  const aliases = m[1]
+    .split(/,|;|\bor\b|\//i)
+    .map((a) => a.replace(/["“”'‘’]/g, '').trim())
+    .filter((a) => a && a.length <= 60);
+  return { name: text.slice(0, m.index).replace(/[\s,(]+$/, '').trim(), aliases: [...new Set(aliases)] };
+}
+
+/** Parse "Option A: reason; Option B (aka B2) - reason" style input from forms and Rovo. */
 export function parseRejectedList(input) {
   if (!input) return [];
   if (Array.isArray(input)) return input.filter((r) => r && r.option);
@@ -132,9 +151,10 @@ export function parseRejectedList(input) {
     .map((part) => part.trim())
     .filter(Boolean)
     .map((part) => {
-      const m = /^(.+?)\s*(?::|—|–| - |\(because)\s*(.*?)\)?$/.exec(part);
-      if (m) return { option: m[1].trim(), reason: m[2].trim() };
-      return { option: part, reason: '' };
+      const m = /^(.+?(?:\([^)]*\))?)\s*(?::|—|–| - |\(because)\s*(.*?)\)?$/.exec(part);
+      const head = m ? m[1].trim() : part;
+      const { name, aliases } = splitAka(head);
+      return { option: name, reason: m ? m[2].trim() : '', ...(aliases.length ? { aliases } : {}) };
     })
     .filter((r) => r.option);
 }

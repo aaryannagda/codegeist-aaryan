@@ -3,12 +3,13 @@
 import Resolver from '@forge/resolver';
 import { deleteDecision, getCheck, getDecision, getSettings, listChecks, listDecisions, recentActivity, saveCheck, saveDecision, saveSettings } from './store/index.js';
 import { acknowledge, checkIssue, checkPage, checkProposal, openConflicts, scanBacklog, unacknowledge } from './services/checker.js';
-import { createDecision, loadSampleDecisions, supersedeDecision, updateDecision, STATUSES } from './services/decisions.js';
+import { acceptProposal, createDecision, loadSampleDecisions, supersedeDecision, updateDecision, STATUSES } from './services/decisions.js';
 import { importFromConfluence, ingestPage } from './services/ingest.js';
 import { confluenceStatus, getPage } from './services/atlassian.js';
 import { linkedPullRequests, pagePeople } from './services/graph.js';
 import { SAMPLE_PROPOSALS } from './engine/samples.js';
 import { getAppContext } from '@forge/api';
+import { NOT_ALLOWED, isAdmin, ledgerPermissions } from './services/permissions.js';
 
 const resolver = new Resolver();
 
@@ -38,14 +39,23 @@ function ledgerPaths() {
 const accountOf = (req) => req.context?.accountId || null;
 const cloudOf = (req) => req.context?.cloudId || null;
 
+/** Run fn only if this user may change the ledger (always, unless the site is in admins-only mode). */
+async function managed(req, fn) {
+  const perms = await ledgerPermissions(accountOf(req));
+  if (!perms.canManage) return { ok: false, problems: [NOT_ALLOWED], forbidden: true };
+  return fn();
+}
+
 function decisionCard(d) {
   if (!d) return null;
   return {
     id: d.id,
     title: d.title,
     chosen: d.chosen,
+    chosenAliases: d.chosenAliases || [],
     rejected: d.rejected || [],
     rationale: d.rationale,
+    scope: d.scope || null,
     summary: d.summary,
     status: d.status,
     tags: d.tags || [],
@@ -142,6 +152,7 @@ resolver.define('getLedger', async (req) => {
     getSettings(),
     onJira ? confluenceStatus() : Promise.resolve({ connected: true }),
   ]);
+  const permissions = await ledgerPermissions(accountOf(req), settings);
   const conflicts = [...checks, ...pageChecks]
     .map((c) => ({ c, open: openConflicts(c) }))
     .filter(({ open }) => open.length)
@@ -185,6 +196,7 @@ resolver.define('getLedger', async (req) => {
     sampleProposals: SAMPLE_PROPOSALS,
     appId: appUuid(),
     confluence,
+    permissions,
   };
 });
 
@@ -208,23 +220,26 @@ resolver.define('getDecisionDetail', async (req) => {
   return { decision: decisionCard(d), related, people, lineage, successor };
 });
 
-resolver.define('createDecision', async (req) => createDecision({ ...req.payload, source: { type: 'manual' } }, accountOf(req)));
-
-resolver.define('updateDecision', async (req) => updateDecision(req.payload?.id, req.payload?.patch || {}, accountOf(req)));
-
-resolver.define('deleteDecision', async (req) => ({ ok: await deleteDecision(req.payload?.id) }));
-
-resolver.define('acceptProposal', async (req) => {
-  const proposal = await getDecision(req.payload?.id);
-  if (!proposal?.proposedToSupersede) return updateDecision(req.payload?.id, { status: 'active' }, accountOf(req));
-  const old = await getDecision(proposal.proposedToSupersede);
-  const title = String(proposal.title || '').replace(/\s*\(proposed change to DEC-\d+\)\s*$/i, '');
-  const accepted = await saveDecision({ ...proposal, title, status: 'active', supersedes: old?.id, proposedToSupersede: null });
-  if (old) await saveDecision({ ...old, status: 'superseded', supersededBy: accepted.id });
-  return { ok: true, decision: decisionCard(accepted) };
+resolver.define('createDecision', async (req) => {
+  // in admins-only mode everyone else can still record a decision, as a proposal
+  const perms = await ledgerPermissions(accountOf(req));
+  const status = perms.canManage ? req.payload?.status : 'proposed';
+  const res = await createDecision({ ...req.payload, status, source: { type: 'manual' } }, accountOf(req));
+  return perms.canManage ? res : { ...res, proposedOnly: true };
 });
 
-resolver.define('supersedeDecision', async (req) => supersedeDecision(req.payload?.id, req.payload?.replacement || {}, accountOf(req)));
+resolver.define('updateDecision', async (req) => managed(req, () => updateDecision(req.payload?.id, req.payload?.patch || {}, accountOf(req))));
+
+resolver.define('deleteDecision', async (req) => managed(req, async () => ({ ok: await deleteDecision(req.payload?.id) })));
+
+resolver.define('acceptProposal', async (req) =>
+  managed(req, async () => {
+    const res = await acceptProposal(req.payload?.id, accountOf(req));
+    return res.ok ? { ok: true, decision: decisionCard(res.decision) } : res;
+  })
+);
+
+resolver.define('supersedeDecision', async (req) => managed(req, () => supersedeDecision(req.payload?.id, req.payload?.replacement || {}, accountOf(req))));
 
 resolver.define('checkText', async (req) => {
   const text = String(req.payload?.text || '').slice(0, 20000);
@@ -244,11 +259,32 @@ resolver.define('importConfluence', async () => {
   }
 });
 
-resolver.define('loadSamples', async (req) => ({ created: await loadSampleDecisions(accountOf(req)) }));
+resolver.define('loadSamples', async (req) => managed(req, async () => ({ created: await loadSampleDecisions(accountOf(req)) })));
+
+const listSetting = (v, { lower = false } = {}) =>
+  (Array.isArray(v) ? v : String(v || '').split(','))
+    .map((s) => String(s).trim())
+    .filter(Boolean)
+    .map((s) => (lower ? s.toLowerCase() : s));
 
 resolver.define('saveSettings', async (req) => {
-  const patch = {};
   const p = req.payload || {};
+  const perms = await ledgerPermissions(accountOf(req));
+  if (!perms.canManage) return { ok: false, problems: [NOT_ALLOWED], forbidden: true };
+  // who governs the ledger is itself an admin decision, in either mode
+  if (p.governanceMode !== undefined && !(await isAdmin(accountOf(req)))) {
+    return { ok: false, problems: ['Only Jira administrators and project administrators can change who may edit the ledger.'], forbidden: true };
+  }
+  const patch = {};
+  if (['open', 'admins-only'].includes(p.governanceMode)) patch.governanceMode = p.governanceMode;
+  if (p.bugTypes !== undefined) patch.bugTypes = listSetting(p.bugTypes);
+  if (p.relatedTypes !== undefined) patch.relatedTypes = listSetting(p.relatedTypes);
+  if (p.relatedPageLabels !== undefined) patch.relatedPageLabels = listSetting(p.relatedPageLabels, { lower: true });
+  if (p.excludedSpaces !== undefined) patch.excludedSpaces = listSetting(p.excludedSpaces).map((s) => s.toUpperCase());
+  if (typeof p.revertComment === 'boolean') patch.revertComment = p.revertComment;
+  const days = (v, min, max) => Math.min(max, Math.max(min, Math.round(Number(v))));
+  if (Number(p.pastFixLookbackDays) > 0) patch.pastFixLookbackDays = days(p.pastFixLookbackDays, 30, 3650);
+  if (Number(p.relatedLookbackDays) > 0) patch.relatedLookbackDays = days(p.relatedLookbackDays, 7, 365);
   if (typeof p.autoComment === 'boolean') patch.autoComment = p.autoComment;
   if (typeof p.checkPages === 'boolean') patch.checkPages = p.checkPages;
   if (['strict', 'balanced', 'eager'].includes(p.sensitivity)) patch.sensitivity = p.sensitivity;

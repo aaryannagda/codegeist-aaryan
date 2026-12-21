@@ -7,7 +7,8 @@
   "scripts": {
     "test": "vitest run",
     "check": "esbuild src/index.js --bundle --platform=node --format=esm --outfile=.check/index.mjs --log-level=warning && esbuild src/frontend/issue.jsx src/frontend/ledger.jsx src/frontend/byline.jsx --bundle --format=esm --outdir=.check --log-level=warning",
-    "lint": "forge lint"
+    "lint": "forge lint",
+    "eval": "node --no-warnings scripts/eval.mjs"
   },
   "dependencies": {
     "@forge/api": "^8.5.1",

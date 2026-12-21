@@ -27,6 +27,7 @@ export async function ingestPage(pageId, { page: prefetched } = {}) {
     const res = await upsertFromSource(sourceKey, {
       title: d.title,
       chosen: d.chosen,
+      chosenAliases: d.chosenAliases,
       rejected: d.rejected,
       rationale: d.rationale,
       summary: d.summary,

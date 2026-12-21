@@ -5,6 +5,8 @@
 import { getDecision, listChecks, listDecisions } from './store/index.js';
 import { checkIssue, checkProposal, openConflicts } from './services/checker.js';
 import { createDecision, searchDecisions, supersedeDecision } from './services/decisions.js';
+import { ledgerPermissions } from './services/permissions.js';
+import { saveDecision } from './store/index.js';
 import { ingestPage } from './services/ingest.js';
 
 const accountOf = (payload, context) => payload?.context?.accountId || context?.principal?.accountId || null;
@@ -151,6 +153,8 @@ export async function checkAgainstDecisionsAction(payload, context) {
 }
 
 export async function recordDecisionAction(payload, context) {
+  // in admins-only mode, decisions from everyone else are recorded as proposals
+  const perms = await ledgerPermissions(accountOf(payload, context));
   const res = await createDecision(
     {
       title: payload.title,
@@ -159,17 +163,34 @@ export async function recordDecisionAction(payload, context) {
       rejected: payload.rejected,
       rationale: payload.rationale,
       tags: payload.tags,
-      status: payload.status,
+      status: perms.canManage ? payload.status : 'proposed',
       reviewBy: payload.reviewBy,
       source: { type: 'rovo', url: payload.sourceUrl || null, issueKey: issueKeyFromContext(payload), pageId: pageIdFromContext(payload) || undefined },
     },
     accountOf(payload, context)
   );
   if (!res.ok) return { summary: `Not recorded: ${res.problems.join(' ')}`, problems: res.problems };
-  return { summary: `Recorded ${res.decision.id}: ${res.decision.title}.`, decision: brief(res.decision) };
+  const note = perms.canManage ? '' : ' It is recorded as proposed: on this site an administrator accepts new decisions in the Decision Ledger.';
+  return { summary: `Recorded ${res.decision.id}: ${res.decision.title}.${note}`, decision: brief(res.decision) };
 }
 
 export async function supersedeDecisionAction(payload, context) {
+  const perms = await ledgerPermissions(accountOf(payload, context));
+  if (!perms.canManage) {
+    // not allowed to supersede here: propose the change instead, for an admin to accept
+    const old = await getDecision(payload.decisionId);
+    if (!old) return { summary: `No decision ${payload.decisionId}.`, problems: [`No decision ${payload.decisionId}`] };
+    const created = await createDecision(
+      { title: payload.title, statement: payload.statement, chosen: payload.chosen, rejected: payload.rejected, rationale: payload.rationale, tags: old.tags, status: 'proposed', source: { type: 'rovo' } },
+      accountOf(payload, context)
+    );
+    if (!created.ok) return { summary: `Not changed: ${created.problems.join(' ')}`, problems: created.problems };
+    const proposal = await saveDecision({ ...created.decision, proposedToSupersede: old.id });
+    return {
+      summary: `Proposed ${proposal.id} to supersede ${old.id}. On this site an administrator accepts it in the Decision Ledger; ${old.id} stays active until then.`,
+      decision: brief(proposal),
+    };
+  }
   const res = await supersedeDecision(
     payload.decisionId,
     {

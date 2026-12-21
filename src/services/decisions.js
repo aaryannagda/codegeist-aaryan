@@ -1,14 +1,17 @@
 // Decision ledger operations shared by the UI resolvers, the Rovo actions and the triggers.
 
-import { parseDecisionSentence, parseRejectedList, titleFor } from '../engine/parseDecision.js';
+import { parseDecisionSentence, parseRejectedList, splitAka, titleFor } from '../engine/parseDecision.js';
 import { SAMPLE_DECISIONS } from '../engine/samples.js';
 import { buildIndex } from '../engine/matcher.js';
 import {
   decisionIdForSource,
   getDecision,
   listDecisions,
+  loadMatcherIndex,
   logActivity,
+  nextDecisionId,
   saveDecision,
+  saveDecisions,
 } from '../store/index.js';
 
 export const STATUSES = ['active', 'proposed', 'superseded', 'deprecated'];
@@ -16,6 +19,24 @@ export const STATUSES = ['active', 'proposed', 'superseded', 'deprecated'];
 function cleanTags(tags) {
   const list = Array.isArray(tags) ? tags : String(tags || '').split(/[,;\n]/);
   return [...new Set(list.map((t) => String(t).trim().toLowerCase()).filter(Boolean))].slice(0, 12);
+}
+
+function cleanList(value, { upper = false, max = 20 } = {}) {
+  const list = Array.isArray(value) ? value : String(value || '').split(/[,;\n]/);
+  return [...new Set(list.map((t) => String(t).trim()).filter(Boolean).map((t) => (upper ? t.toUpperCase() : t)))].slice(0, max);
+}
+
+/**
+ * Where a decision applies. No scope (or an empty one) means everywhere.
+ * Accepts {projectKeys, components, labels} as arrays or comma-separated text.
+ */
+export function normalizeScope(scope) {
+  if (!scope || scope.global === true) return undefined;
+  const projectKeys = cleanList(scope.projectKeys, { upper: true });
+  const components = cleanList(scope.components);
+  const labels = cleanList(scope.labels).map((l) => l.toLowerCase());
+  if (!projectKeys.length && !components.length && !labels.length) return undefined;
+  return { global: false, projectKeys, components, labels };
 }
 
 /**
@@ -26,9 +47,13 @@ export function normalizeDecisionInput(input = {}) {
   const text = input.statement || input.summary || input.text || '';
   const parsed = text ? parseDecisionSentence(text) : { chosen: '', rejected: [], rationale: '', summary: '' };
   const rejected = parseRejectedList(input.rejected ?? input.rejectedOptions);
+  // "Keycloak (aka Red Hat SSO)" in the chosen field: the name, plus its other names
+  const chosenRaw = splitAka(String(input.chosen || input.chosenOption || parsed.chosen || '').trim());
+  const chosenAliases = [...new Set([...chosenRaw.aliases, ...cleanList(input.chosenAliases)])];
   const record = {
     title: String(input.title || '').trim() || titleFor(parsed, text),
-    chosen: String(input.chosen || input.chosenOption || parsed.chosen || '').trim(),
+    chosen: chosenRaw.name,
+    chosenAliases: chosenAliases.length ? chosenAliases : undefined,
     summary: String(input.summary || text || '').trim(),
     rationale: String(input.rationale || parsed.rationale || '').trim(),
     rejected: (rejected.length ? rejected : parsed.rejected).map((r) => ({
@@ -41,6 +66,7 @@ export function normalizeDecisionInput(input = {}) {
     owner: input.owner ? String(input.owner).trim() : undefined,
     decidedAt: input.decidedAt || new Date().toISOString().slice(0, 10),
     reviewBy: input.reviewBy || undefined,
+    scope: normalizeScope(input.scope),
     source: input.source || { type: 'manual' },
   };
   if (!record.title) record.title = record.chosen ? `Use ${record.chosen}` : 'Untitled decision';
@@ -79,16 +105,40 @@ export async function updateDecision(id, patch, actor) {
   return { ok: true, decision: saved };
 }
 
-/** Record a new decision that replaces an old one, and link both ways. */
+/**
+ * Record a new decision that replaces an old one, and link both ways. The replacement and the
+ * superseded decision are written in one KVS transaction, so neither can exist without the other.
+ */
 export async function supersedeDecision(oldId, input, actor) {
   const old = await getDecision(oldId);
   if (!old) return { ok: false, problems: [`No decision ${oldId}`] };
-  const created = await createDecision({ ...input, supersedes: old.id, source: input.source || { type: 'manual' } }, actor);
-  if (!created.ok) return created;
-  const replacement = await saveDecision({ ...created.decision, supersedes: old.id });
-  await saveDecision({ ...old, status: 'superseded', supersededBy: replacement.id });
+  const record = normalizeDecisionInput({ ...input, source: input.source || { type: 'manual' } });
+  const problems = validateDecision(record);
+  if (problems.length) return { ok: false, problems };
+  const id = await nextDecisionId();
+  const [replacement] = await saveDecisions([
+    { ...record, id, supersedes: old.id, createdBy: actor || undefined },
+    { ...old, status: 'superseded', supersededBy: id },
+  ]);
+  await logActivity({ type: 'decision-created', decisionId: replacement.id, title: replacement.title, by: actor || null, via: record.source.type });
   await logActivity({ type: 'decision-superseded', decisionId: old.id, by: actor || null, replacement: replacement.id });
   return { ok: true, decision: replacement, superseded: old.id };
+}
+
+/**
+ * Accept a proposed decision. If it proposes to supersede another, the proposal becomes active
+ * and the old decision superseded in one transaction.
+ */
+export async function acceptProposal(id, actor) {
+  const proposal = await getDecision(id);
+  if (!proposal) return { ok: false, problems: [`No decision ${id}`] };
+  if (!proposal.proposedToSupersede) return updateDecision(id, { status: 'active' }, actor);
+  const old = await getDecision(proposal.proposedToSupersede);
+  const title = String(proposal.title || '').replace(/\s*\(proposed change to DEC-\d+\)\s*$/i, '');
+  const accepted = { ...proposal, title, status: 'active', supersedes: old?.id, proposedToSupersede: undefined };
+  const [saved] = await saveDecisions(old ? [accepted, { ...old, status: 'superseded', supersededBy: proposal.id }] : [accepted]);
+  if (old) await logActivity({ type: 'decision-superseded', decisionId: old.id, by: actor || null, replacement: saved.id });
+  return { ok: true, decision: saved };
 }
 
 /** Create or update a decision that came from an external source (keeps the DEC id stable). */
@@ -99,12 +149,22 @@ export async function upsertFromSource(sourceKey, input) {
   if (existingId) {
     const existing = await getDecision(existingId);
     if (existing) {
-      const same = JSON.stringify([existing.title, existing.chosen, existing.rejected, existing.status, existing.rationale]) ===
-        JSON.stringify([record.title, record.chosen, record.rejected, record.status, record.rationale]);
+      const same = JSON.stringify([existing.title, existing.chosen, existing.chosenAliases, existing.rejected, existing.status, existing.rationale]) ===
+        JSON.stringify([record.title, record.chosen, record.chosenAliases, record.rejected, record.status, record.rationale]);
       if (same) return { decision: existing, changed: false };
       // keep a manual "superseded" status if the source didn't say otherwise
       const status = existing.status === 'superseded' && record.status === 'active' ? 'superseded' : record.status;
-      const saved = await saveDecision({ ...existing, ...record, status, id: existing.id, createdAt: existing.createdAt, supersededBy: existing.supersededBy });
+      // what people set in the ledger (scope, owner) survives a re-import of the page
+      const saved = await saveDecision({
+        ...existing,
+        ...record,
+        status,
+        id: existing.id,
+        createdAt: existing.createdAt,
+        supersededBy: existing.supersededBy,
+        scope: record.scope ?? existing.scope,
+        owner: record.owner ?? existing.owner,
+      });
       return { decision: saved, changed: true, updated: true };
     }
   }
@@ -159,13 +219,23 @@ export async function searchDecisions({ query = '', status = '', tag = '' } = {}
 let cachedIndex = null;
 let cachedKey = '';
 
-/** Build (or reuse within this invocation) the matcher index for the current ledger. */
+/**
+ * The matcher index for the decisions in force. Reads the compact idx:matcher (one round trip
+ * when it is current) instead of listing every decision, and reuses the built index for as long
+ * as the ledger version holds.
+ * @returns {Promise<{index: object, decisions: object[], version: string}>} decisions are compact entries
+ */
 export async function currentIndex() {
-  const decisions = await listDecisions();
-  const key = decisions.map((d) => `${d.id}:${d.updatedAt}`).join('|');
-  if (!cachedIndex || key !== cachedKey) {
-    cachedIndex = buildIndex(decisions);
-    cachedKey = key;
+  const { version, entries } = await loadMatcherIndex();
+  if (!cachedIndex || version !== cachedKey) {
+    cachedIndex = buildIndex(entries);
+    cachedKey = version;
   }
-  return { index: cachedIndex, decisions };
+  return { index: cachedIndex, decisions: entries, version };
+}
+
+/** Tests only: forget the built index. */
+export function resetIndexCache() {
+  cachedIndex = null;
+  cachedKey = '';
 }

@@ -4,7 +4,7 @@
 //   2. ADR-style pages (Status / Context / Decision / Considered options headings, MADR or Nygard)
 //   3. Atlassian's "Decision documentation" template (properties table + options table + Outcome)
 
-import { parseDecisionSentence, cleanOption, titleFor } from './parseDecision.js';
+import { parseDecisionSentence, cleanOption, splitAka, titleFor } from './parseDecision.js';
 import { normalize } from './text.js';
 
 const BLOCK_TYPES = new Set([
@@ -135,6 +135,12 @@ export function mapStatus(raw) {
   return null;
 }
 
+/** "PostgreSQL (aka Postgres) - transactional" -> ['Postgres'] */
+function optionAliases(raw) {
+  const head = String(raw || '').split(/\s[-–—]\s|:\s(?![^(]*\))/)[0];
+  return splitAka(head).aliases;
+}
+
 function optionName(raw) {
   // "Option 1: PostgreSQL" / "PostgreSQL - transactional" / "[PostgreSQL]" / "PostgreSQL (recommended)"
   let s = String(raw || '')
@@ -215,7 +221,9 @@ export function extractDecisionsFromPage(doc, meta = {}) {
     let options = [];
     if (optionsSec) {
       const items = listItems(optionsSec.nodes);
-      options = items.length ? items.map((i) => ({ option: optionName(i), note: optionNote(i) })) : optionsFromTables(optionsSec.nodes);
+      options = items.length
+        ? items.map((i) => ({ option: optionName(i), note: optionNote(i), aliases: optionAliases(i) }))
+        : optionsFromTables(optionsSec.nodes);
     }
     if (!options.length) options = optionsFromTables(doc.content || []);
     options = options.filter((o) => o.option);
@@ -226,7 +234,12 @@ export function extractDecisionsFromPage(doc, meta = {}) {
       const rationale = parsed.rationale || (/because\s+(.+)/i.exec(decisionText)?.[1] || '').replace(/[.\s]+$/, '');
       const rejected = options
         .filter((o) => normalize(o.option) !== normalize(chosen))
-        .map((o) => ({ option: o.option, reason: o.note || (rationale ? `Not chosen: ${chosen} won because ${rationale}` : `Not chosen in favour of ${chosen || 'the selected option'}`) }));
+        .map((o) => ({
+          option: o.option,
+          reason: o.note || (rationale ? `Not chosen: ${chosen} won because ${rationale}` : `Not chosen in favour of ${chosen || 'the selected option'}`),
+          ...(o.aliases?.length ? { aliases: o.aliases } : {}),
+        }));
+      const chosenAliases = options.find((o) => normalize(o.option) === normalize(chosen))?.aliases || [];
       for (const r of parsed.rejected) {
         if (!rejected.some((x) => normalize(x.option) === normalize(r.option))) rejected.push(r);
       }
@@ -239,6 +252,7 @@ export function extractDecisionsFromPage(doc, meta = {}) {
         key: 'adr',
         title: (meta.title || '').replace(/^\s*(adr|decision)[\s-]*\d*[:.\s-]*/i, '').trim() || meta.title || chosen,
         chosen,
+        ...(chosenAliases.length ? { chosenAliases } : {}),
         rejected,
         rationale,
         summary: decisionText.slice(0, 600),

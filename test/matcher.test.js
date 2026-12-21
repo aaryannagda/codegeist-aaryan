@@ -237,3 +237,80 @@ describe('punctuation-collapsed names', () => {
     expect(top('Add Mixpannel to the onboarding funnel').signal.matchQuality).toBe('fuzzy');
   });
 });
+
+describe('swaps, clauses and someone else’s choices', () => {
+  it.each([
+    ['Swap Unleash for LaunchDarkly', 'DEC-7', 'conflict'],
+    ['Trade RabbitMQ for Kafka in the notifications service', 'DEC-3', 'aligned'],
+    ['Ditch Snowplow for Mixpanel in the driver app', 'DEC-4', 'conflict'],
+    ['Drop PostgreSQL in favour of MongoDB for the returns service', 'DEC-2', 'conflict'],
+    ['Migrate the catalogue from MongoDB to PostgreSQL', 'DEC-2', 'aligned'],
+    ['Migrate the billing service off PostgreSQL', 'DEC-2', 'conflict'],
+    ["Don't remove Kafka, but add a RabbitMQ queue for emails", 'DEC-3', 'conflict'],
+    ['Keycloak is being replaced by Auth0 for the partner portal', 'DEC-1', 'conflict'],
+  ])('%s', (text, id, verdict) => {
+    expect(verdictFor(text, id)).toBe(verdict);
+  });
+
+  it('does not accuse the team of what a partner or competitor did', () => {
+    expect(verdictFor('A partner said they use GraphQL internally; no action for us', 'DEC-5')).not.toBe('conflict');
+    expect(verdictFor('Our competitor moved their app to Flutter last year', 'DEC-6')).not.toBe('conflict');
+  });
+
+  it('never calls a bare mention a conflict, even in eager mode', () => {
+    const f = checkText('Historical note: years ago the team looked at Flutter but decided against it.', index, { now: NOW, sensitivity: 'eager' }).findings;
+    expect(f.find((x) => x.decisionId === 'DEC-6')?.verdict).not.toBe('conflict');
+  });
+
+  it('does not read an ordinary lowercase word as a misspelled option', () => {
+    expect(verdictFor('Reduce clutter in the onboarding flow', 'DEC-6')).toBeUndefined();
+    expect(verdictFor('Clutter in the onboarding flow is the top complaint', 'DEC-6')).toBeUndefined();
+  });
+});
+
+describe('categories and alternatives', () => {
+  it('asks about a category the decision rejected options from', () => {
+    const f = top('Store returns as documents in a document database');
+    expect(f).toMatchObject({ decisionId: 'DEC-2', verdict: 'possible' });
+    expect(f.signal).toMatchObject({ kind: 'adopts-category', category: 'document database', matchQuality: 'category' });
+    expect(f.explanation).toMatch(/rejected MongoDB and DynamoDB/);
+  });
+
+  it('asks about a product that competes with the decision', () => {
+    const f = top('Evaluate Amplitude for driver funnels');
+    expect(f).toMatchObject({ decisionId: 'DEC-4', verdict: 'possible' });
+    expect(f.signal).toMatchObject({ kind: 'adopts-alternative', option: 'Amplitude', alternativeTo: 'Snowplow' });
+    expect(verdictFor('Add Okta SSO for the admin console', 'DEC-1')).toBe('possible');
+  });
+
+  it('never makes a category match a conflict', () => {
+    const f = checkText('Use Cassandra for the shipment ledger', index, { now: NOW, sensitivity: 'eager' }).findings.find((x) => x.decisionId === 'DEC-2');
+    expect(f.verdict).toBe('possible');
+  });
+
+  it('leaves categories the chosen option belongs to alone', () => {
+    expect(verdictFor('Use an identity provider for partner SSO', 'DEC-1')).not.toBe('possible');
+    expect(verdictFor('Use Redis to cache partner API responses', 'DEC-2')).toBeUndefined();
+  });
+
+  it('needs a capital letter before an ordinary word counts as a product', () => {
+    expect(verdictFor('We need to split the monolith and segment users by plan', 'DEC-4')).toBeUndefined();
+  });
+});
+
+describe('decision scope', () => {
+  const scoped = buildIndex([
+    { id: 'DEC-1', title: 'Snowplow only in the mobile apps', chosen: 'Snowplow', rejected: [{ option: 'Mixpanel', reason: 'privacy' }], status: 'active', scope: { global: false, projectKeys: ['MOB'], components: [], labels: ['mobile'] } },
+  ]);
+  const check = (context) => checkText('Add Mixpanel to the onboarding funnel', scoped, { now: NOW, context }).findings.length;
+
+  it('applies a scoped decision only to its projects and labels', () => {
+    expect(check({ projectKey: 'MOB' })).toBe(1);
+    expect(check({ projectKey: 'WEB', labels: ['mobile'] })).toBe(1);
+    expect(check({ projectKey: 'WEB', labels: ['web'] })).toBe(0);
+  });
+
+  it('checks text with no context against every decision', () => {
+    expect(check(undefined)).toBe(1);
+  });
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseDecisionSentence, parseRejectedList, titleFor } from '../src/engine/parseDecision.js';
 import { adfToText, extractDecisionItems, extractDecisionsFromPage, mapStatus } from '../src/engine/adf.js';
+import { buildIndex, checkText } from '../src/engine/matcher.js';
 
 // --- tiny ADF builders -------------------------------------------------------
 const t = (text) => ({ type: 'text', text });
@@ -132,5 +133,31 @@ describe('ADF readers', () => {
     expect(mapStatus('IN PROGRESS')).toBe('proposed');
     expect(mapStatus('Accepted')).toBe('active');
     expect(mapStatus('Deprecated')).toBe('deprecated');
+  });
+});
+
+describe('also known as', () => {
+  it('splits aliases from an option name', async () => {
+    const { splitAka } = await import('../src/engine/parseDecision.js');
+    expect(splitAka('Keycloak (aka Red Hat SSO, RH-SSO)')).toEqual({ name: 'Keycloak', aliases: ['Red Hat SSO', 'RH-SSO'] });
+    expect(splitAka('Firebase Auth, also known as Google Identity Platform')).toEqual({ name: 'Firebase Auth', aliases: ['Google Identity Platform'] });
+    expect(splitAka('PostgreSQL')).toEqual({ name: 'PostgreSQL', aliases: [] });
+  });
+
+  it('keeps aliases in rejected lists', () => {
+    expect(parseRejectedList('Mixpanel (aka MP) - sends device IDs; Segment: another processor')).toEqual([
+      { option: 'Mixpanel', reason: 'sends device IDs', aliases: ['MP'] },
+      { option: 'Segment', reason: 'another processor' },
+    ]);
+  });
+
+  it('matches a decision by an alias of its chosen option', async () => {
+    const { normalizeDecisionInput } = await import('../src/services/decisions.js');
+    const d = normalizeDecisionInput({ title: 'Keycloak for SSO and login', chosen: 'Keycloak (aka Identity Hub)', rejected: 'Auth0 - cost', tags: 'sso, login, identity' });
+    expect(d.chosen).toBe('Keycloak');
+    expect(d.chosenAliases).toEqual(['Identity Hub']);
+    const index = buildIndex([{ ...d, id: 'DEC-1' }]);
+    const f = checkText('Decommission the Identity Hub and move SSO login to Okta', index).findings[0];
+    expect(f).toMatchObject({ verdict: 'conflict', signal: { kind: 'removes-chosen' } });
   });
 });

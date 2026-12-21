@@ -1,0 +1,864 @@
+{
+ "about": "Labelled cases for the Precedent matcher, checked against the sample ledger (DEC-1..DEC-9 in src/engine/samples.js order). Labels are what a careful reviewer would say, not what the engine outputs. conflict = must be a conflict; possible = should ask, not accuse; flag = conflict or possible both fine; aligned = follows the decision; none = must not be flagged (aligned or related is fine); notConflict = anything but a conflict. Decisions a case does not list must not be flagged as a conflict, and only notConflict-or-better is expected of them.",
+ "cases": [
+  {
+   "id": 1,
+   "group": "adopt",
+   "text": "Migrate customer login to Firebase Auth",
+   "expect": {
+    "DEC-1": "conflict"
+   }
+  },
+  {
+   "id": 2,
+   "group": "adopt",
+   "text": "Spike: evaluate MongoDB for the new returns service. Returns data is semi-structured; a document store might be simpler.",
+   "expect": {
+    "DEC-2": "conflict"
+   }
+  },
+  {
+   "id": 3,
+   "group": "adopt",
+   "text": "Add Mixpanel to the driver app onboarding funnel. Growth wants funnel analytics for driver onboarding.",
+   "expect": {
+    "DEC-4": "conflict"
+   }
+  },
+  {
+   "id": 4,
+   "group": "adopt",
+   "text": "Expose shipment tracking to partners over GraphQL",
+   "expect": {
+    "DEC-5": "conflict"
+   }
+  },
+  {
+   "id": 5,
+   "group": "adopt",
+   "text": "Replace the Kafka consumer in billing with RabbitMQ queues",
+   "expect": {
+    "DEC-3": "conflict"
+   }
+  },
+  {
+   "id": 6,
+   "group": "adopt",
+   "text": "Move feature flags to LaunchDarkly",
+   "expect": {
+    "DEC-7": "conflict"
+   }
+  },
+  {
+   "id": 7,
+   "group": "adopt",
+   "text": "Rewrite the driver app in Flutter",
+   "expect": {
+    "DEC-6": "conflict"
+   }
+  },
+  {
+   "id": 8,
+   "group": "adopt",
+   "text": "Use Auth0 for the partner portal login",
+   "expect": {
+    "DEC-1": "conflict"
+   }
+  },
+  {
+   "id": 9,
+   "group": "adopt",
+   "text": "Integrate Segment to route mobile analytics events",
+   "expect": {
+    "DEC-4": "conflict"
+   }
+  },
+  {
+   "id": 10,
+   "group": "adopt",
+   "text": "Store order history in DynamoDB to cut Aurora costs",
+   "expect": {
+    "DEC-2": "conflict"
+   }
+  },
+  {
+   "id": 11,
+   "group": "adopt",
+   "text": "Adopt gRPC for the public partner API",
+   "expect": {
+    "DEC-5": "conflict"
+   }
+  },
+  {
+   "id": 12,
+   "group": "adopt",
+   "text": "Build a custom auth service so we can own the login flow",
+   "expect": {
+    "DEC-1": "conflict"
+   }
+  },
+  {
+   "id": 13,
+   "group": "adopt",
+   "text": "Switch the order events from Kafka to RabbitMQ",
+   "expect": {
+    "DEC-3": "conflict"
+   }
+  },
+  {
+   "id": 14,
+   "group": "adopt",
+   "text": "Add Google Analytics to the customer app",
+   "expect": {
+    "DEC-4": "conflict"
+   }
+  },
+  {
+   "id": 15,
+   "group": "adopt",
+   "text": "Set up LaunchDarkly for the checkout rollout",
+   "expect": {
+    "DEC-7": "conflict"
+   }
+  },
+  {
+   "id": 16,
+   "group": "adopt",
+   "text": "Introduce a GraphQL gateway for partner integrations",
+   "expect": {
+    "DEC-5": "conflict"
+   }
+  },
+  {
+   "id": 17,
+   "group": "adopt",
+   "text": "Pilot Firebase Auth for social login in the customer app",
+   "expect": {
+    "DEC-1": "conflict"
+   }
+  },
+  {
+   "id": 18,
+   "group": "adopt",
+   "text": "Trial Flutter for the new warehouse scanner app",
+   "expect": {
+    "DEC-6": "flag"
+   }
+  },
+  {
+   "id": 19,
+   "group": "remove-chosen",
+   "text": "Remove Kafka from the checkout path and call inventory over HTTP to cut latency",
+   "expect": {
+    "DEC-3": "conflict"
+   }
+  },
+  {
+   "id": 20,
+   "group": "remove-chosen",
+   "text": "Decommission the Keycloak cluster and move SSO to Okta",
+   "expect": {
+    "DEC-1": "conflict"
+   }
+  },
+  {
+   "id": 21,
+   "group": "remove-chosen",
+   "text": "Migrate the billing service off PostgreSQL",
+   "expect": {
+    "DEC-2": "conflict"
+   }
+  },
+  {
+   "id": 22,
+   "group": "remove-chosen",
+   "text": "Retire Unleash and hard-code flags in config files",
+   "expect": {
+    "DEC-7": "conflict"
+   }
+  },
+  {
+   "id": 23,
+   "group": "remove-chosen",
+   "text": "Drop Snowplow from the mobile apps",
+   "expect": {
+    "DEC-4": "conflict"
+   }
+  },
+  {
+   "id": 24,
+   "group": "remove-chosen",
+   "text": "Stop using React Native for the customer app and go fully native",
+   "expect": {
+    "DEC-6": "conflict"
+   }
+  },
+  {
+   "id": 25,
+   "group": "remove-chosen",
+   "text": "Rip out the REST partner endpoints in favour of GraphQL",
+   "expect": {
+    "DEC-5": "conflict"
+   }
+  },
+  {
+   "id": 26,
+   "group": "remove-chosen",
+   "text": "Move away from Kafka for order events",
+   "expect": {
+    "DEC-3": "conflict"
+   }
+  },
+  {
+   "id": 27,
+   "group": "swap",
+   "text": "Swap Unleash for LaunchDarkly",
+   "expect": {
+    "DEC-7": "conflict"
+   }
+  },
+  {
+   "id": 28,
+   "group": "swap",
+   "text": "Replace Keycloak with Firebase Auth",
+   "expect": {
+    "DEC-1": "conflict"
+   }
+  },
+  {
+   "id": 29,
+   "group": "swap",
+   "text": "Ditch Snowplow for Mixpanel in the driver app",
+   "expect": {
+    "DEC-4": "conflict"
+   }
+  },
+  {
+   "id": 30,
+   "group": "swap",
+   "text": "Drop PostgreSQL in favour of MongoDB for the returns service",
+   "expect": {
+    "DEC-2": "conflict"
+   }
+  },
+  {
+   "id": 31,
+   "group": "swap",
+   "text": "Trade RabbitMQ for Kafka in the notifications service",
+   "expect": {
+    "DEC-3": "aligned"
+   }
+  },
+  {
+   "id": 32,
+   "group": "swap",
+   "text": "Replace RabbitMQ with Kafka for the legacy shipping events",
+   "expect": {
+    "DEC-3": "aligned"
+   }
+  },
+  {
+   "id": 33,
+   "group": "swap",
+   "text": "Migrate the catalogue from MongoDB to PostgreSQL",
+   "expect": {
+    "DEC-2": "aligned"
+   }
+  },
+  {
+   "id": 34,
+   "group": "swap",
+   "text": "Swap Mixpanel for Snowplow in the onboarding funnel",
+   "expect": {
+    "DEC-4": "aligned"
+   }
+  },
+  {
+   "id": 35,
+   "group": "spelling",
+   "text": "Migrate customer login to Firebsae Auth",
+   "expect": {
+    "DEC-1": "possible"
+   }
+  },
+  {
+   "id": 36,
+   "group": "spelling",
+   "text": "Add Mixpannel to the onboarding funnel",
+   "expect": {
+    "DEC-4": "possible"
+   }
+  },
+  {
+   "id": 37,
+   "group": "spelling",
+   "text": "Add Mix panel to the driver onboarding funnel",
+   "expect": {
+    "DEC-4": "conflict"
+   }
+  },
+  {
+   "id": 38,
+   "group": "spelling",
+   "text": "Use Mongo DB for the returns service",
+   "expect": {
+    "DEC-2": "conflict"
+   }
+  },
+  {
+   "id": 39,
+   "group": "spelling",
+   "text": "Expose partner data over Graph-QL",
+   "expect": {
+    "DEC-5": "conflict"
+   }
+  },
+  {
+   "id": 40,
+   "group": "spelling",
+   "text": "Move feature flags to Launch Darkly",
+   "expect": {
+    "DEC-7": "conflict"
+   }
+  },
+  {
+   "id": 41,
+   "group": "spelling",
+   "text": "Evaluate Rabit MQ for background jobs",
+   "expect": {
+    "DEC-3": "possible"
+   }
+  },
+  {
+   "id": 42,
+   "group": "spelling",
+   "text": "Use Dynamo for order history",
+   "expect": {
+    "DEC-2": "conflict"
+   }
+  },
+  {
+   "id": 43,
+   "group": "spelling",
+   "text": "Adopt Fluter for the driver app",
+   "expect": {
+    "DEC-6": "possible"
+   }
+  },
+  {
+   "id": 44,
+   "group": "spelling",
+   "text": "Set up Datadgo APM for checkout",
+   "expect": {
+    "DEC-9": "possible"
+   }
+  },
+  {
+   "id": 45,
+   "group": "category",
+   "text": "Store returns as documents in a document database",
+   "expect": {
+    "DEC-2": "possible"
+   }
+  },
+  {
+   "id": 46,
+   "group": "category",
+   "text": "Use a hosted identity provider for the partner portal login",
+   "expect": {
+    "DEC-1": "possible"
+   }
+  },
+  {
+   "id": 47,
+   "group": "category",
+   "text": "Add a third-party analytics SDK to the driver app",
+   "expect": {
+    "DEC-4": "flag"
+   }
+  },
+  {
+   "id": 48,
+   "group": "category",
+   "text": "Buy a commercial APM tool to watch checkout latency",
+   "expect": {
+    "DEC-9": "possible"
+   }
+  },
+  {
+   "id": 49,
+   "group": "category",
+   "text": "Spin up a NoSQL database for session data",
+   "expect": {
+    "DEC-2": "possible"
+   }
+  },
+  {
+   "id": 50,
+   "group": "category",
+   "text": "Evaluate Amplitude for driver funnels",
+   "expect": {
+    "DEC-4": "possible"
+   }
+  },
+  {
+   "id": 51,
+   "group": "category",
+   "text": "Add Okta SSO for the admin console",
+   "expect": {
+    "DEC-1": "possible"
+   }
+  },
+  {
+   "id": 52,
+   "group": "category",
+   "text": "Use Cassandra for the shipment ledger",
+   "expect": {
+    "DEC-2": "possible"
+   }
+  },
+  {
+   "id": 53,
+   "group": "aligned",
+   "text": "Set up Keycloak realm for the partner portal. Partner portal users should log in with SSO through Keycloak.",
+   "expect": {
+    "DEC-1": "aligned"
+   }
+  },
+  {
+   "id": 54,
+   "group": "aligned",
+   "text": "Use Keycloak instead of Firebase Auth for the partner portal",
+   "expect": {
+    "DEC-1": "aligned"
+   }
+  },
+  {
+   "id": 55,
+   "group": "aligned",
+   "text": "Publish shipment events to Kafka",
+   "expect": {
+    "DEC-3": "aligned"
+   }
+  },
+  {
+   "id": 56,
+   "group": "aligned",
+   "text": "Add a PostgreSQL schema for the returns service",
+   "expect": {
+    "DEC-2": "aligned"
+   }
+  },
+  {
+   "id": 57,
+   "group": "aligned",
+   "text": "Instrument checkout with OpenTelemetry",
+   "expect": {
+    "DEC-9": "aligned"
+   }
+  },
+  {
+   "id": 58,
+   "group": "aligned",
+   "text": "Add a new Unleash flag for the routing beta",
+   "expect": {
+    "DEC-7": "aligned"
+   }
+  },
+  {
+   "id": 59,
+   "group": "aligned",
+   "text": "Version the partner REST API and publish the OpenAPI spec",
+   "expect": {
+    "DEC-5": "aligned"
+   }
+  },
+  {
+   "id": 60,
+   "group": "aligned",
+   "text": "Build the returns screen in React Native",
+   "expect": {
+    "DEC-6": "aligned"
+   }
+  },
+  {
+   "id": 61,
+   "group": "aligned",
+   "text": "Track onboarding events through Snowplow",
+   "expect": {
+    "DEC-4": "aligned"
+   }
+  },
+  {
+   "id": 62,
+   "group": "aligned",
+   "text": "We will not use Mixpanel; send funnel events to Snowplow",
+   "expect": {
+    "DEC-4": "aligned"
+   }
+  },
+  {
+   "id": 63,
+   "group": "aligned",
+   "text": "We should not use MongoDB for returns; stick with PostgreSQL",
+   "expect": {
+    "DEC-2": "aligned"
+   }
+  },
+  {
+   "id": 64,
+   "group": "aligned",
+   "text": "Avoid LaunchDarkly; keep flags in Unleash",
+   "expect": {
+    "DEC-7": "aligned"
+   }
+  },
+  {
+   "id": 65,
+   "group": "aligned",
+   "text": "Never add Mixpanel to the mobile apps",
+   "expect": {
+    "DEC-4": "none"
+   }
+  },
+  {
+   "id": 66,
+   "group": "aligned",
+   "text": "Without Firebase Auth, social login takes longer, so build it on Keycloak",
+   "expect": {
+    "DEC-1": "aligned"
+   }
+  },
+  {
+   "id": 67,
+   "group": "aligned",
+   "text": "Incident follow-up: the checkout to inventory call chain timed out. Add circuit breakers, and replace the synchronous inventory call with a Kafka event.",
+   "expect": {
+    "DEC-3": "none"
+   }
+  },
+  {
+   "id": 68,
+   "group": "hard-negative",
+   "text": "Segment users by plan in the billing report",
+   "expect": {
+    "DEC-4": "none"
+   }
+  },
+  {
+   "id": 69,
+   "group": "hard-negative",
+   "text": "Fix the Kafka consumer lag alert on the orders dashboard",
+   "expect": {
+    "DEC-3": "none"
+   }
+  },
+  {
+   "id": 70,
+   "group": "hard-negative",
+   "text": "Use Firebase Cloud Messaging for push notifications",
+   "expect": {
+    "DEC-1": "none"
+   }
+  },
+  {
+   "id": 71,
+   "group": "hard-negative",
+   "text": "Add GraphQL playground link to internal docs",
+   "expect": {
+    "DEC-5": "notConflict"
+   }
+  },
+  {
+   "id": 72,
+   "group": "hard-negative",
+   "text": "Update the Flutter SDK docs link in the partner portal FAQ",
+   "expect": {
+    "DEC-6": "notConflict"
+   }
+  },
+  {
+   "id": 73,
+   "group": "hard-negative",
+   "text": "Investigate the Datadog invoice we received last month",
+   "expect": {
+    "DEC-9": "notConflict"
+   }
+  },
+  {
+   "id": 74,
+   "group": "hard-negative",
+   "text": "Rotate the Auth0 client secret for the legacy marketing site",
+   "expect": {
+    "DEC-1": "notConflict"
+   }
+  },
+  {
+   "id": 75,
+   "group": "hard-negative",
+   "text": "Clean up unused RabbitMQ dashboards in Grafana",
+   "expect": {
+    "DEC-3": "notConflict"
+   }
+  },
+  {
+   "id": 76,
+   "group": "hard-negative",
+   "text": "Reach out to partners about the API deprecation schedule",
+   "expect": {
+    "DEC-6": "none",
+    "DEC-5": "notConflict"
+   }
+  },
+  {
+   "id": 77,
+   "group": "hard-negative",
+   "text": "Reduce clutter in the onboarding flow",
+   "expect": {
+    "DEC-6": "none"
+   }
+  },
+  {
+   "id": 78,
+   "group": "hard-negative",
+   "text": "Our mango tree mascot needs a new illustration",
+   "expect": {
+    "DEC-2": "none"
+   }
+  },
+  {
+   "id": 79,
+   "group": "hard-negative",
+   "text": "Write a Kafkaesque onboarding doc rewrite for new hires",
+   "expect": {
+    "DEC-3": "none"
+   }
+  },
+  {
+   "id": 80,
+   "group": "hard-negative",
+   "text": "Improve login error messages for SSO users",
+   "expect": {
+    "DEC-1": "none"
+   }
+  },
+  {
+   "id": 81,
+   "group": "hard-negative",
+   "text": "Document why we chose Keycloak over Auth0",
+   "expect": {
+    "DEC-1": "none"
+   }
+  },
+  {
+   "id": 82,
+   "group": "hard-negative",
+   "text": "Compare Auth0 vs Keycloak pricing for the 2027 renewal",
+   "expect": {
+    "DEC-1": "notConflict"
+   }
+  },
+  {
+   "id": 83,
+   "group": "hard-negative",
+   "text": "A partner said they use GraphQL internally; no action for us",
+   "expect": {
+    "DEC-5": "notConflict"
+   }
+  },
+  {
+   "id": 84,
+   "group": "hard-negative",
+   "text": "Our competitor moved their app to Flutter last year",
+   "expect": {
+    "DEC-6": "notConflict"
+   }
+  },
+  {
+   "id": 85,
+   "group": "hard-negative",
+   "text": "Postgres vacuum is slow on the orders table",
+   "expect": {
+    "DEC-2": "none"
+   }
+  },
+  {
+   "id": 86,
+   "group": "hard-negative",
+   "text": "Add retry with backoff to the HTTP client in the shipping service",
+   "expect": {
+    "DEC-3": "notConflict"
+   }
+  },
+  {
+   "id": 87,
+   "group": "hard-negative",
+   "text": "Configure the confg loader for staging",
+   "expect": {}
+  },
+  {
+   "id": 88,
+   "group": "hard-negative",
+   "text": "Unleashed potential: team offsite planning",
+   "expect": {
+    "DEC-7": "none"
+   }
+  },
+  {
+   "id": 89,
+   "group": "hard-negative",
+   "text": "Flatter the hierarchy of the settings page",
+   "expect": {
+    "DEC-6": "none"
+   }
+  },
+  {
+   "id": 90,
+   "group": "hard-negative",
+   "text": "Use Redis to cache partner API responses",
+   "expect": {
+    "DEC-2": "none"
+   }
+  },
+  {
+   "id": 91,
+   "group": "hard-negative",
+   "text": "Q3 plan: localise the customer app, add dark mode, and move push notifications to Firebase Cloud Messaging.",
+   "expect": {
+    "DEC-1": "none"
+   }
+  },
+  {
+   "id": 92,
+   "group": "hard-negative",
+   "text": "Use MySQL for the catalogue service",
+   "expect": {
+    "DEC-8": "none",
+    "DEC-2": "notConflict"
+   }
+  },
+  {
+   "id": 93,
+   "group": "clauses",
+   "text": "Don't remove Kafka, but add a RabbitMQ queue for emails",
+   "expect": {
+    "DEC-3": "conflict"
+   }
+  },
+  {
+   "id": 94,
+   "group": "clauses",
+   "text": "Move login to Auth0 and add Segment tracking to the customer app",
+   "expect": {
+    "DEC-1": "conflict",
+    "DEC-4": "conflict"
+   }
+  },
+  {
+   "id": 95,
+   "group": "clauses",
+   "text": "Rebuild the driver app in Flutter with Firebase Auth login",
+   "expect": {
+    "DEC-6": "conflict",
+    "DEC-1": "flag"
+   }
+  },
+  {
+   "id": 96,
+   "group": "clauses",
+   "text": "Expose tracking over GraphQL and gRPC for partners",
+   "expect": {
+    "DEC-5": "conflict"
+   }
+  },
+  {
+   "id": 97,
+   "group": "long",
+   "text": "Design: returns service. The returns service needs to store semi-structured return reasons and photos. We propose MongoDB because the schema changes often. Events will be published to Kafka. Authentication goes through Keycloak.",
+   "expect": {
+    "DEC-2": "conflict",
+    "DEC-3": "none",
+    "DEC-1": "none"
+   }
+  },
+  {
+   "id": 98,
+   "group": "long",
+   "text": "Mobile analytics: product wants funnels. Options considered: Mixpanel (fast to set up) and Snowplow (first-party). Recommendation: extend the Snowplow pipeline.",
+   "expect": {
+    "DEC-4": "notConflict"
+   }
+  },
+  {
+   "id": 99,
+   "group": "proposed",
+   "text": "Adopt Datadog APM for the checkout service",
+   "expect": {
+    "DEC-9": "possible"
+   }
+  },
+  {
+   "id": 100,
+   "group": "superseded",
+   "text": "Store the catalogue in MongoDB",
+   "expect": {
+    "DEC-2": "conflict",
+    "DEC-8": "none"
+   }
+  },
+  {
+   "id": 101,
+   "group": "long",
+   "text": "RFC: Partner shipment API v3. Background: partners asked for flexible queries on shipment events, and the current REST endpoints need many round trips. Proposal: build a GraphQL endpoint for partners alongside the REST API, with persisted queries to keep responses cacheable. Rollout: pilot with two partners in Q2, then general availability. Open questions: rate limits, schema versioning and SDK generation.",
+   "expect": {
+    "DEC-5": "conflict"
+   }
+  },
+  {
+   "id": 102,
+   "group": "long",
+   "text": "Onboarding guide for new mobile engineers. Our apps use React Native and share components with the web app. Analytics events go through Snowplow. Feature flags come from Unleash. Ask in #mobile if you get stuck. Historical note: years ago the team looked at Flutter and Mixpanel but decided against both.",
+   "expect": {
+    "DEC-6": "notConflict",
+    "DEC-4": "notConflict",
+    "DEC-7": "none"
+   }
+  },
+  {
+   "id": 103,
+   "group": "long",
+   "text": "Postmortem INC-152: login outage. Summary: the Keycloak cluster ran out of memory during the Monday peak and logins failed for 38 minutes. Contributing factors: no autoscaling and a single node pool. Action items: add autoscaling to the Keycloak cluster, add memory alerts, and evaluate moving login to Auth0 to avoid running identity ourselves.",
+   "expect": {
+    "DEC-1": "conflict"
+   }
+  },
+  {
+   "id": 104,
+   "group": "long",
+   "text": "Q1 engineering priorities. 1. Finish the returns service on PostgreSQL. 2. Cut checkout latency by 20%. 3. Ship dark mode in the customer app. 4. Move the remaining services to OpenTelemetry tracing. 5. Hire two SREs.",
+   "expect": {
+    "DEC-2": "none",
+    "DEC-9": "none"
+   }
+  },
+  {
+   "id": 105,
+   "group": "long",
+   "text": "Design doc: notifications service. Goals: send email, SMS and push notifications reliably. We will consume order events from Kafka. For the internal job queue we plan to use RabbitMQ because the team knows it well and jobs do not need replay. Delivery receipts are stored in PostgreSQL.",
+   "expect": {
+    "DEC-3": "flag",
+    "DEC-2": "none"
+   }
+  },
+  {
+   "id": 106,
+   "group": "long",
+   "text": "Weekly update: the partner portal team closed 14 tickets, fixed the SSO redirect bug in Keycloak, and updated the REST API docs. The mobile team released 4.2 with the new React Native navigation. No incidents this week.",
+   "expect": {
+    "DEC-1": "none",
+    "DEC-5": "none",
+    "DEC-6": "none"
+   }
+  }
+ ]
+}

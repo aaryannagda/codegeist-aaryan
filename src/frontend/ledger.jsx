@@ -89,11 +89,20 @@ function activityText(a) {
 
 // ---------------------------------------------------------------- decision form
 
+const withAka = (option, aliases) => (aliases?.length ? `${option} (aka ${aliases.join(', ')})` : option);
+const joinList = (xs) => (xs || []).join(', ');
+
 function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
   const [statement, setStatement] = useState(initial?.summary || '');
   const [title, setTitle] = useState(initial?.title || '');
   const [chosen, setChosen] = useState(initial?.chosen || '');
-  const [rejected, setRejected] = useState((initial?.rejected || []).map((r) => (r.reason ? `${r.option} - ${r.reason}` : r.option)).join('\n'));
+  const [chosenAliases, setChosenAliases] = useState(joinList(initial?.chosenAliases));
+  const [rejected, setRejected] = useState(
+    (initial?.rejected || []).map((r) => (r.reason ? `${withAka(r.option, r.aliases)} - ${r.reason}` : withAka(r.option, r.aliases))).join('\n')
+  );
+  const [projects, setProjects] = useState(joinList(initial?.scope?.projectKeys));
+  const [components, setComponents] = useState(joinList(initial?.scope?.components));
+  const [scopeLabels, setScopeLabels] = useState(joinList(initial?.scope?.labels));
   const [rationale, setRationale] = useState(initial?.rationale || '');
   const [tags, setTags] = useState((initial?.tags || []).join(', '));
   const [reviewBy, setReviewBy] = useState(initial?.reviewBy || '');
@@ -103,7 +112,20 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
 
   const submit = async () => {
     setBusy(true);
-    const res = await onSubmit({ statement, summary: statement, title, chosen, rejected, rationale, tags, reviewBy: reviewBy || undefined, status: status?.value });
+    const res = await onSubmit({
+      statement,
+      summary: statement,
+      title,
+      chosen,
+      chosenAliases,
+      rejected,
+      rationale,
+      tags,
+      reviewBy: reviewBy || undefined,
+      status: status?.value,
+      // empty everywhere = applies to all work
+      scope: { projectKeys: projects, components, labels: scopeLabels },
+    });
     setBusy(false);
     if (res && !res.ok) setProblems(res.problems || ['Could not save']);
   };
@@ -126,9 +148,13 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
               <Label labelFor="f-chosen">Chosen option</Label>
               <Textfield id="f-chosen" value={chosen} onChange={(e) => setChosen(e.target.value)} placeholder="Kafka" />
             </Stack>
+            <Stack space="space.050" grow="fill">
+              <Label labelFor="f-aka">Also known as</Label>
+              <Textfield id="f-aka" value={chosenAliases} onChange={(e) => setChosenAliases(e.target.value)} placeholder="Confluent, event bus" />
+            </Stack>
           </Inline>
           <Stack space="space.050">
-            <Label labelFor="f-rejected">Rejected options, one per line: “Option - reason”</Label>
+            <Label labelFor="f-rejected">Rejected options, one per line: “Option - reason”, or “Option (aka Other name) - reason”</Label>
             <TextArea id="f-rejected" value={rejected} onChange={(e) => setRejected(e.target.value)} placeholder={'RabbitMQ - no replay\nDirect HTTP calls - cascading failures'} />
           </Stack>
           <Stack space="space.050">
@@ -149,6 +175,24 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
               <Select inputId="f-status" options={STATUS_OPTIONS.slice(1)} value={status} onChange={setStatus} />
             </Stack>
           </Inline>
+          <Stack space="space.050">
+            <Text weight="medium">Applies to</Text>
+            <Text size="small" color="color.text.subtlest">Leave all three empty to apply the decision to all Jira work. Otherwise it applies only to issues in these projects, with these components or with these labels.</Text>
+            <Inline space="space.150" grow="fill">
+              <Stack space="space.050" grow="fill">
+                <Label labelFor="f-projects">Project keys</Label>
+                <Textfield id="f-projects" value={projects} onChange={(e) => setProjects(e.target.value)} placeholder="MOB, DRV" />
+              </Stack>
+              <Stack space="space.050" grow="fill">
+                <Label labelFor="f-components">Components</Label>
+                <Textfield id="f-components" value={components} onChange={(e) => setComponents(e.target.value)} placeholder="checkout" />
+              </Stack>
+              <Stack space="space.050" grow="fill">
+                <Label labelFor="f-labels">Labels</Label>
+                <Textfield id="f-labels" value={scopeLabels} onChange={(e) => setScopeLabels(e.target.value)} placeholder="mobile" />
+              </Stack>
+            </Inline>
+          </Stack>
           {problems.length ? (
             <SectionMessage appearance="error">
               <Text>{problems.join(' ')}</Text>
@@ -170,7 +214,7 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
 
 // ---------------------------------------------------------------- decision detail
 
-function DecisionDetail({ id, onClose, onChanged, openDecision }) {
+function DecisionDetail({ id, onClose, onChanged, openDecision, canManage = true }) {
   const [detail, setDetail] = useState(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -182,9 +226,12 @@ function DecisionDetail({ id, onClose, onChanged, openDecision }) {
     load();
   }, [id]);
 
+  const [problem, setProblem] = useState('');
   const act = async (fn) => {
     setBusy(true);
-    await fn();
+    setProblem('');
+    const res = await fn();
+    if (res && res.ok === false) setProblem((res.problems || ['Not allowed']).join(' '));
     await load();
     await onChanged();
     setBusy(false);
@@ -274,7 +321,21 @@ function DecisionDetail({ id, onClose, onChanged, openDecision }) {
           <Stack space="space.075">
             <Text weight="bold">Chosen</Text>
             <Text>{d.chosen || '—'}{d.rationale ? `, because ${d.rationale}` : ''}</Text>
+            {d.chosenAliases?.length ? <Text size="small" color="color.text.subtle">Also known as {d.chosenAliases.join(', ')}</Text> : null}
           </Stack>
+          {d.scope ? (
+            <Text size="small" color="color.text.subtle">
+              Applies to{' '}
+              {[
+                d.scope.projectKeys?.length ? `projects ${d.scope.projectKeys.join(', ')}` : null,
+                d.scope.components?.length ? `components ${d.scope.components.join(', ')}` : null,
+                d.scope.labels?.length ? `labels ${d.scope.labels.join(', ')}` : null,
+              ]
+                .filter(Boolean)
+                .join('; ')}
+              , not to other work.
+            </Text>
+          ) : null}
 
           {(d.rejected || []).length ? (
             <Stack space="space.075">
@@ -282,7 +343,10 @@ function DecisionDetail({ id, onClose, onChanged, openDecision }) {
               {d.rejected.map((r) => (
                 <Inline space="space.100" key={r.option} alignBlock="start">
                   <Lozenge appearance="removed">{r.option}</Lozenge>
-                  <Text>{r.reason || 'No reason recorded'}</Text>
+                  <Text>
+                    {r.reason || 'No reason recorded'}
+                    {r.aliases?.length ? ` (also known as ${r.aliases.join(', ')})` : ''}
+                  </Text>
                 </Inline>
               ))}
             </Stack>
@@ -352,37 +416,48 @@ function DecisionDetail({ id, onClose, onChanged, openDecision }) {
         </Stack>
       </ModalBody>
       <ModalFooter>
+        {problem ? <Text color="color.text.danger">{problem}</Text> : null}
+        {!canManage ? <Text size="small" color="color.text.subtlest">Only administrators can change decisions on this site.</Text> : null}
         <ButtonGroup>
-          {d.status === 'proposed' ? (
+          {canManage && d.status === 'proposed' ? (
             <Button appearance="primary" isDisabled={busy} onClick={() => act(() => invoke('acceptProposal', { id: d.id }))}>
               Accept decision
             </Button>
           ) : null}
-          {d.status === 'active' ? (
+          {canManage && d.status === 'active' ? (
             <Button isDisabled={busy} onClick={() => act(() => invoke('updateDecision', { id: d.id, patch: { status: 'deprecated' } }))}>
               Deprecate
             </Button>
           ) : null}
-          {d.status === 'deprecated' || d.status === 'superseded' ? (
+          {canManage && (d.status === 'deprecated' || d.status === 'superseded') ? (
             <Button isDisabled={busy} onClick={() => act(() => invoke('updateDecision', { id: d.id, patch: { status: 'active' } }))}>
               Reactivate
             </Button>
           ) : null}
-          <Button isDisabled={busy} onClick={() => setEditing(true)}>
-            Edit
-          </Button>
-          <Button
-            appearance="subtle"
-            isDisabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              await invoke('deleteDecision', { id: d.id });
-              await onChanged();
-              onClose();
-            }}
-          >
-            Delete
-          </Button>
+          {canManage ? (
+            <Button isDisabled={busy} onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+          ) : null}
+          {canManage ? (
+            <Button
+              appearance="subtle"
+              isDisabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                const res = await invoke('deleteDecision', { id: d.id });
+                if (res?.ok === false) {
+                  setProblem((res.problems || ['Not allowed']).join(' '));
+                  setBusy(false);
+                  return;
+                }
+                await onChanged();
+                onClose();
+              }}
+            >
+              Delete
+            </Button>
+          ) : null}
           <Button appearance="subtle" onClick={onClose}>
             Close
           </Button>
@@ -616,13 +691,27 @@ function TryTab({ samples }) {
   );
 }
 
+const GOVERNANCE_OPTIONS = [
+  { label: 'Open: anyone can edit the ledger', value: 'open' },
+  { label: 'Admins only: others propose, administrators accept', value: 'admins-only' },
+];
+
 function SetupTab({ data, reload }) {
   const s = data.settings;
+  const canManage = data.permissions?.canManage !== false;
   const [autoComment, setAutoComment] = useState(s.autoComment);
   const [checkPages, setCheckPages] = useState(s.checkPages);
   const [sensitivity, setSensitivity] = useState(SENSITIVITY_OPTIONS.find((o) => o.value === s.sensitivity) || SENSITIVITY_OPTIONS[1]);
   const [labels, setLabels] = useState((s.scanLabels || []).join(', '));
-  const [saved, setSaved] = useState(false);
+  const [governance, setGovernance] = useState(GOVERNANCE_OPTIONS.find((o) => o.value === s.governanceMode) || GOVERNANCE_OPTIONS[0]);
+  const [bugTypes, setBugTypes] = useState(joinList(s.bugTypes));
+  const [pastFixDays, setPastFixDays] = useState(String(s.pastFixLookbackDays || 730));
+  const [revertComment, setRevertComment] = useState(Boolean(s.revertComment));
+  const [relatedTypes, setRelatedTypes] = useState(joinList(s.relatedTypes));
+  const [relatedDays, setRelatedDays] = useState(String(s.relatedLookbackDays || 90));
+  const [relatedLabels, setRelatedLabels] = useState(joinList(s.relatedPageLabels));
+  const [excludedSpaces, setExcludedSpaces] = useState(joinList(s.excludedSpaces));
+  const [saved, setSaved] = useState('');
   const [imp, setImp] = useState(null);
   const [busy, setBusy] = useState('');
 
@@ -696,17 +785,77 @@ function SetupTab({ data, reload }) {
           <Label labelFor="labels">Confluence labels that mark decision pages</Label>
           <Textfield id="labels" value={labels} onChange={(e) => setLabels(e.target.value)} />
         </Stack>
+        <Stack space="space.050">
+          <Label labelFor="governance">Who can change decisions</Label>
+          <Select inputId="governance" options={GOVERNANCE_OPTIONS} value={governance} onChange={setGovernance} />
+          <Text size="small" color="color.text.subtlest">Administrators are Jira administrators and project administrators. Only they can change this setting.</Text>
+        </Stack>
+
+        <Heading size="xsmall">Fixed before?</Heading>
+        <Inline space="space.150" grow="fill">
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="bug-types">Issue types to check for past fixes</Label>
+            <Textfield id="bug-types" value={bugTypes} onChange={(e) => setBugTypes(e.target.value)} placeholder="Bug" />
+          </Stack>
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="fix-days">Look back (days)</Label>
+            <Textfield id="fix-days" type="number" value={pastFixDays} onChange={(e) => setPastFixDays(e.target.value)} />
+          </Stack>
+        </Inline>
+        <Inline space="space.100" alignBlock="center">
+          <Toggle id="revert-comment" isChecked={revertComment} onChange={() => setRevertComment(!revertComment)} />
+          <Label labelFor="revert-comment">Comment on a new bug when a fix for the same bug in the same project was reverted</Label>
+        </Inline>
+
+        <Heading size="xsmall">Related work</Heading>
+        <Inline space="space.150" grow="fill">
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="related-types">Issue types checked automatically</Label>
+            <Textfield id="related-types" value={relatedTypes} onChange={(e) => setRelatedTypes(e.target.value)} placeholder="Epic, Initiative" />
+          </Stack>
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="related-days">Look back (days)</Label>
+            <Textfield id="related-days" type="number" value={relatedDays} onChange={(e) => setRelatedDays(e.target.value)} />
+          </Stack>
+        </Inline>
+        <Inline space="space.150" grow="fill">
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="related-labels">Confluence labels checked automatically</Label>
+            <Textfield id="related-labels" value={relatedLabels} onChange={(e) => setRelatedLabels(e.target.value)} placeholder="plan, rfc, proposal" />
+          </Stack>
+          <Stack space="space.050" grow="fill">
+            <Label labelFor="excluded-spaces">Confluence spaces to leave out (keys)</Label>
+            <Textfield id="excluded-spaces" value={excludedSpaces} onChange={(e) => setExcludedSpaces(e.target.value)} placeholder="ARCHIVE, SANDBOX" />
+          </Stack>
+        </Inline>
+
         <Inline space="space.100" alignBlock="center">
           <Button
+            isDisabled={!canManage}
             onClick={async () => {
-              await invoke('saveSettings', { autoComment, checkPages, sensitivity: sensitivity.value, scanLabels: labels });
-              setSaved(true);
+              const patch = {
+                autoComment,
+                checkPages,
+                sensitivity: sensitivity.value,
+                scanLabels: labels,
+                bugTypes,
+                pastFixLookbackDays: Number(pastFixDays),
+                revertComment,
+                relatedTypes,
+                relatedLookbackDays: Number(relatedDays),
+                relatedPageLabels: relatedLabels,
+                excludedSpaces,
+              };
+              if (governance.value !== s.governanceMode) patch.governanceMode = governance.value;
+              const res = await invoke('saveSettings', patch);
+              setSaved(res?.ok === false ? (res.problems || ['Not saved']).join(' ') : 'Saved');
               await reload();
             }}
           >
             Save settings
           </Button>
-          {saved ? <Text color="color.text.success">Saved</Text> : null}
+          {saved ? <Text color={saved === 'Saved' ? 'color.text.success' : 'color.text.danger'}>{saved}</Text> : null}
+          {!canManage ? <Text size="small" color="color.text.subtlest">Only administrators can change settings on this site.</Text> : null}
         </Inline>
       </Stack>
 
@@ -837,7 +986,9 @@ function App() {
       ) : null}
 
       <ModalTransition>
-        {selected ? <DecisionDetail id={selected} onClose={() => setSelected(null)} onChanged={reload} openDecision={setSelected} /> : null}
+        {selected ? (
+          <DecisionDetail id={selected} onClose={() => setSelected(null)} onChanged={reload} openDecision={setSelected} canManage={data?.permissions?.canManage !== false} />
+        ) : null}
       </ModalTransition>
       <ModalTransition>
         {creating ? (
