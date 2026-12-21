@@ -80,21 +80,31 @@ export async function runMergeCheck(event, deps) {
     console.warn('Precedent check failed', e?.message || e);
     res = null;
   }
-  // comment while the PR is open, once per new decision it touches; never at merge time
+  // comment while the PR is open, once per new decision it touches; never at merge time. A
+  // failure here (storage, comment API) must not hide the verdict, so it only logs.
   if (res?.ok && res.markdown && event?.trigger !== 'on-merge') {
-    const now = [...ids(res.conflicts), ...ids(res.possible)];
-    const key = `commented:${repo}:${prId}`;
-    const before = new Set(String((await deps.getState(key)) || '').split(',').filter(Boolean));
-    if (now.some((id) => !before.has(id))) {
-      try {
+    try {
+      const now = [...ids(res.conflicts), ...ids(res.possible)];
+      const key = commentStateKey(repo, prId);
+      const before = new Set(String((await deps.getState(key)) || '').split(',').filter(Boolean));
+      if (now.some((id) => !before.has(id))) {
         await deps.postComment(res.markdown, { ws, repo, prId });
         await deps.setState(key, [...new Set([...before, ...now])].sort().join(','));
-      } catch (e) {
-        console.warn('could not comment on the pull request', e?.message || e);
       }
+    } catch (e) {
+      console.warn('could not comment on the pull request', e?.message || e);
     }
   }
   return mergeCheckResult(res);
+}
+
+/**
+ * Storage key for the decisions already commented on a pull request. Bitbucket UUIDs come in
+ * braces ("{…}"), which Forge storage keys do not allow, so only key-safe characters are kept.
+ */
+export function commentStateKey(repo, prId) {
+  const safe = (v) => String(v ?? '').replace(/[^a-zA-Z0-9._-]/g, '') || 'unknown';
+  return `commented:${safe(repo)}:${safe(prId)}`;
 }
 
 /** Is this the address of a Forge web trigger? (the only place the key may be sent) */

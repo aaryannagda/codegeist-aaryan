@@ -7,7 +7,7 @@ import { applyOpinion, buildPrompt, decisionText, locateQuote, parseReply, respo
 import { decisionDocumentText, decisionToGraphObject, DOCUMENT_TYPE } from '../src/engine/graphDocument.js';
 import { DID_NOT_HOLD, fixOutcome, lastProductionDeployment } from '../src/engine/reverts.js';
 import { buildIndex, checkText } from '../src/engine/matcher.js';
-import { keepManifestSections, mergeCheckResult, runMergeCheck } from '../bitbucket/src/logic.js';
+import { commentStateKey, keepManifestSections, mergeCheckResult, runMergeCheck } from '../bitbucket/src/logic.js';
 
 const NOW = Date.parse('2026-12-21T09:00:00Z');
 
@@ -311,5 +311,31 @@ describe('Bitbucket companion app', () => {
     expect(posted).toHaveLength(1); // merge-time checks never comment
     const unconfigured = await runMergeCheck(event, { ...deps, config: async () => null });
     expect(unconfigured).toMatchObject({ success: true, message: expect.stringMatching(/not connected/) });
+  });
+
+  it('keeps storage keys valid for braced Bitbucket UUIDs, and a storage error never hides the verdict', async () => {
+    // Forge KVS key rule, as reported by the API
+    const KVS_KEY = /^(?!\s+$)[a-zA-Z0-9:._\s\-#]+$/;
+    const key = commentStateKey('{2b0e5c1a-9f3d-4e7b-8c2d-6a1f0e9b7d34}', 1);
+    expect(key).toMatch(KVS_KEY);
+    expect(key).toBe('commented:2b0e5c1a-9f3d-4e7b-8c2d-6a1f0e9b7d34:1');
+
+    const seen = [];
+    const deps = {
+      getPullRequest: async () => ({ id: 1, title: 'Move orders to MongoDB' }),
+      getDiff: async () => '',
+      config: async () => ({ url: 'https://abc.hello.atlassian-dev.net/x1/t', key: 'prc_k' }),
+      askPrecedent: async () => ({ ok: true, conflicts: [{ decisionId: 'DEC-2' }], possible: [], markdown: 'DEC-2' }),
+      postComment: async () => {},
+      getState: async (k) => {
+        seen.push(k);
+        throw new Error('INVALID_KEY');
+      },
+      setState: async () => {},
+    };
+    const event = { workspace: { uuid: '{w}' }, repository: { uuid: '{r-1}' }, pullrequest: { id: 1 }, trigger: 'on-code-pushed' };
+    const result = await runMergeCheck(event, deps);
+    expect(seen.every((k) => KVS_KEY.test(k))).toBe(true);
+    expect(result).toMatchObject({ success: false, message: expect.stringMatching(/DEC-2/) });
   });
 });
