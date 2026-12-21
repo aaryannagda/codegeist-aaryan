@@ -298,24 +298,10 @@ modules:
           description: A Jira issue or epic to look up instead of text, for example PROJ-42
 
   # ------------------------------------------------------------------ v3: integrations
-  # Decisions as Teamwork Graph documents, for Rovo Search and other graph apps. Admins connect
-  # it under Atlassian Administration > Apps > Connected apps > Precedent > Connections.
-  graph:connector:
-    - key: precedent-decisions-connector
-      name: Precedent decisions
-      icons:
-        light: https://raw.githubusercontent.com/aaryannagda/codegeist-aaryan/main/assets/icons/precedent-128.png
-        dark: https://raw.githubusercontent.com/aaryannagda/codegeist-aaryan/main/assets/icons/precedent-128.png
-      documentationLink: https://github.com/aaryannagda/codegeist-aaryan#teamwork-graph-connector
-      objectTypes:
-        - atlassian:document
-      capabilities:
-        replicatesPermissions: false
-        syncFidelity: mirror
-        supportsIncrementalSync: true
-      datasource:
-        onConnectionChange:
-          function: graph-connection-change
+  # The Teamwork Graph connector (decisions as graph documents) is built (src/services/graphConnector.js)
+  # but its graph:connector module is not in this manifest: Atlassian rejects it at deploy time until
+  # the app is enrolled in the connector early access programme. README > Teamwork Graph connector
+  # has the block to add.
   # The Bitbucket companion app (bitbucket/) posts pull requests here; calls need the key an
   # admin creates in the Decision Ledger.
   webtrigger:
@@ -407,8 +393,6 @@ modules:
       handler: index.findPastFixesAction
     - key: action-related-work
       handler: index.findRelatedWorkAction
-    - key: graph-connection-change
-      handler: index.onGraphConnectionChange
     - key: pr-check
       handler: index.prCheckWebtrigger
 
@@ -445,10 +429,6 @@ permissions:
     - read:graph:goal-update:atlassian
     - read:graph:deployment:external
     - read:graph:build:external
-    # v3: Teamwork Graph connector (decisions as graph documents)
-    - write:object:jira
-    - read:object:jira
-    - delete:object:jira
 
 app:
   id: ari:cloud:ecosystem::app/8cde0cc4-a4da-4ac1-af11-042895152865

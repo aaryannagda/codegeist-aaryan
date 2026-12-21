@@ -934,7 +934,7 @@ function IntegrationsSection({ data, reload }) {
           <Text>{`Connected. Decisions are searchable in Rovo${info.graph.lastSync ? `; last sync ${timeAgo(info.graph.lastSync)}${info.graph.lastCount != null ? ` (${info.graph.lastCount} sent)` : ''}` : ''}.`}</Text>
         ) : (
           <Text color="color.text.subtle">
-            Not connected. To make every decision findable in Rovo Search and Chat, a site admin opens Atlassian Administration → Apps → Connected apps → Precedent → Connections and connects "Precedent decisions". Precedent then keeps the graph in step with the ledger.
+            Not connected. Precedent can write every decision into the Teamwork Graph so Rovo Search and Chat find it. That uses Atlassian's Teamwork Graph connector, which is in early access: once the app's connector is enabled (see the README), a site admin connects "Precedent decisions" under Atlassian Administration → Apps → Connected apps → Precedent → Connections, and Precedent keeps the graph in step with the ledger.
           </Text>
         )}
         {info.graph.connected ? (

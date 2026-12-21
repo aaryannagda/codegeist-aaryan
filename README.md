@@ -14,7 +14,7 @@ Precedent is an Atlassian Forge app that turns decisions into a living ledger an
 | **Confluence** | ADR pages, Atlassian's Decision template and `/decision` items in meeting notes are imported into the ledger automatically. Design docs and RFCs are checked against existing decisions (byline item). |
 | **Rovo** | The *Precedent* agent answers "why did we…?", checks proposals, records decisions and proposes superseding ones. Its actions are reusable by any Rovo agent. |
 | **Coding agents (MCP)** | Claude Code, Cursor and other MCP clients call `check-against-decisions` before they start work that adopts, replaces or removes a technology. |
-| **Teamwork Graph** | Shows *who to ask* (owners/contributors of the decision's source page), *whether code is already moving* (pull requests linked to the conflicting issue), the Atlassian team behind related work, the goals at stake and where a fix was deployed. With the connector on, every decision is a graph document that Rovo Search finds. |
+| **Teamwork Graph** | Shows *who to ask* (owners/contributors of the decision's source page), *whether code is already moving* (pull requests linked to the conflicting issue), the Atlassian team behind related work, the goals at stake and where a fix was deployed. A connector that writes every decision into the graph as a document is built and waiting on Atlassian's connector early access (see below). |
 | **Bitbucket** | A companion app's merge check reads each pull request's dependency changes (package.json, requirements.txt, go.mod, Dockerfile, ...) and fails it when it adds an option the team rejected or removes one it chose, with one comment that quotes the decision. |
 
 Two more questions, asked the same way:
@@ -77,7 +77,6 @@ Examples from the test-suite (sample ledger):
 - `trigger` on `avi:jira:created/updated:issue` (with `ignoreSelf`) and `avi:confluence:created/updated:page` (the app skips its own edits in code), plus a daily `scheduledTrigger` safety net
 - `consumer` on an async events queue: backlog scans, Confluence imports and Teamwork Graph syncs in batches, with live progress and Retry-After handling
 - Teamwork Graph curated queries: `jiraWorkItemLinkedExternalPullRequests`, `confluencePageOwners`, `confluencePageContributors`, `atlassianTeamsBySpace`, `jiraWorkItemGoals` with `atlassianGoalUpdates`, `jiraWorkItemDevelopmentArtifacts`
-- `graph:connector` *Precedent decisions*: the ledger as `atlassian:document` objects in the Teamwork Graph (mirror sync, live pushes plus a daily catch-up)
 - `llm` (Claude family through Forge LLMs) for the opt-in second opinion
 - `jira:entityProperty`: the `precedent` issue property, indexed for JQL (`precedentVerdict`, `precedentConflicts`, `precedentPossible`, `precedentDecisions`, `precedentChangedAt`)
 - `webtrigger` for pull request checks, called by the companion app in [`bitbucket/`](bitbucket/README.md) (`bitbucket:mergeCheck`, `bitbucket:workspaceSettingsMenuPage`): Forge does not allow Bitbucket workspace scopes in an app with Jira and Confluence site scopes, so Bitbucket gets its own small app
@@ -143,11 +142,42 @@ Then follow steps 2 to 7 of *Install and try it* on your site. The MCP command i
 
 All are off or empty until someone turns them on, and each says in the ledger's Setup tab what it needs.
 
-- **Teamwork Graph connector:** a site admin opens Atlassian Administration → Apps → Connected apps → Precedent → Connections and connects *Precedent decisions*. The ledger is sent at once and kept in step after that.
 - **Review reminders:** in Setup, enter the project key where review tasks should go. Pick an owner on each decision (the owner field) so the task is assigned.
 - **AI second opinion:** a Jira admin turns it on in Setup and picks a model (Claude Opus 5.5 by default; Sonnet 5.5 and Haiku 5.5 cost less). Forge LLM usage is billed to the site; the Setup tab shows this month's questions and tokens.
 - **Bitbucket pull request checks:** see [`bitbucket/README.md`](bitbucket/README.md). In short: `forge register` and `forge deploy` in `bitbucket/`, install it on the workspace, create a key in Setup → Pull request checks, paste it into Workspace settings → Precedent, and turn the merge check on per repository.
 - **JQL and Automation:** on by default; see [`automation/README.md`](automation/README.md). Run *Scan open issues* once after upgrading so older issues get the property.
+
+### Teamwork Graph connector
+
+The connector that writes every decision into the Teamwork Graph as an `atlassian:document` (so Rovo Search answers "why did we pick Kafka?" from the ledger) is implemented in `src/services/graphConnector.js` and tested, but it is **not in `manifest.yml`**: Atlassian's deploy-time validation rejects the `graph:connector` module ("No baseUrl provided in context") for apps that are not enrolled in the connector early access programme. Once your app is enrolled, add this under `modules:` and the three scopes under `permissions.scopes`, deploy, and run `forge install --upgrade`:
+
+```yaml
+  graph:connector:
+    - key: precedent-decisions-connector
+      name: Precedent decisions
+      icons:
+        light: https://raw.githubusercontent.com/aaryannagda/codegeist-aaryan/main/assets/icons/precedent-128.png
+        dark: https://raw.githubusercontent.com/aaryannagda/codegeist-aaryan/main/assets/icons/precedent-128.png
+      objectTypes:
+        - atlassian:document
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: mirror
+        supportsIncrementalSync: true
+      datasource:
+        onConnectionChange:
+          function: graph-connection-change
+  function:
+    - key: graph-connection-change          # add to the existing function list
+      handler: index.onGraphConnectionChange
+# permissions.scopes: write:object:jira, read:object:jira, delete:object:jira
+```
+
+Then a site admin connects *Precedent decisions* under Atlassian Administration → Apps → Connected apps → Precedent → Connections. Precedent sends the whole ledger on the queue, pushes every change as it happens, and re-sends anything missed in the daily job. Until then the ledger's Setup tab says the graph is not connected, and nothing else changes.
+
+### Runs on Atlassian
+
+The pull request check web trigger is the one v3 module that takes the app out of the *Runs on Atlassian* program (Forge reports "RoA trust signal loss" on deploy), because it accepts calls from outside. If that badge matters more than Bitbucket checks, delete the `webtrigger` module and the `pr-check` function from `manifest.yml`; nothing else depends on them.
 
 ### While developing
 
