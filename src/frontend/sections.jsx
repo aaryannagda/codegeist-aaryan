@@ -123,3 +123,91 @@ export function PastFixesSection({ issueKey, auto }) {
     </Stack>
   );
 }
+
+function RelatedItem({ m, kind, id, onDismissed }) {
+  const [done, setDone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const act = async (name, payload, message) => {
+    setBusy(true);
+    const res = await invoke(name, payload);
+    setBusy(false);
+    setDone(res?.ok === false ? (res.problems || ['Could not do that']).join(' ') : message);
+    if (name === 'dismissRelated' && res?.ok !== false) onDismissed();
+  };
+  const meta = [
+    m.team,
+    m.owner ? `${m.owner.name || 'Owner'} (${m.owner.role})` : null,
+    m.status,
+    m.progress && m.progress.total ? `${m.progress.done}/${m.progress.total} child issues done` : null,
+    typeof m.pullRequests === 'number' && m.pullRequests ? `${m.pullRequests} linked pull request${m.pullRequests > 1 ? 's' : ''}` : null,
+  ].filter(Boolean);
+  return (
+    <Box xcss={itemStyle}>
+      <Stack space="space.075">
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Lozenge appearance="new">{m.kind === 'page' ? 'Page' : m.type || 'Issue'}</Lozenge>
+          {m.url ? (
+            <Link href={m.url} openNewTab>
+              {m.key ? `${m.key}: ${m.title}` : m.title}
+            </Link>
+          ) : (
+            <Text>{m.title}</Text>
+          )}
+        </Inline>
+        {meta.length ? <Text size="small" color="color.text.subtle">{meta.join(' · ')}</Text> : null}
+        {m.reasons?.length ? <Text size="small" color="color.text.subtlest">Why: {m.reasons.join('; ')}</Text> : null}
+        {done ? (
+          <Text size="small" color="color.text.success">{done}</Text>
+        ) : (
+          <Inline space="space.075" shouldWrap>
+            {kind === 'issue' && m.kind === 'issue' ? (
+              <SmallButton isDisabled={busy} onClick={() => act('linkRelated', { issueKey: id, otherKey: m.key }, `Linked to ${m.key}.`)}>
+                Link issues
+              </SmallButton>
+            ) : null}
+            {kind === 'issue' && m.owner?.accountId ? (
+              <SmallButton isDisabled={busy} onClick={() => act('mentionOwner', { issueKey: id, owner: m.owner, title: m.key ? `${m.key}: ${m.title}` : m.title, url: m.url }, `Mentioned ${m.owner.name || 'the owner'} in a comment.`)}>
+                Mention owner
+              </SmallButton>
+            ) : null}
+            <SmallButton appearance="subtle" isDisabled={busy} onClick={() => act('dismissRelated', { kind, id, otherId: m.key || m.id }, 'Hidden. It will not be suggested again.')}>
+              Not related
+            </SmallButton>
+          </Inline>
+        )}
+      </Stack>
+    </Box>
+  );
+}
+
+export function RelatedWorkSection({ kind, id, auto }) {
+  const { state, data, load } = useLazy('getRelatedWork', { kind, id }, auto);
+  const [gone, setGone] = useState([]);
+  if (state === 'idle') {
+    return (
+      <Inline>
+        <SmallButton appearance="subtle" onClick={() => load(false)}>
+          Related work? Look in other teams
+        </SmallButton>
+      </Inline>
+    );
+  }
+  if (state === 'loading') return <Spinner size="small" label="Looking for related work" />;
+  if (data?.error) return <Text size="small" color="color.text.subtlest">{data.error}</Text>;
+  const matches = (data?.matches || []).filter((m) => !gone.includes(m.key || m.id));
+  return (
+    <Stack space="space.100">
+      <Inline space="space.100" alignBlock="center" spread="space-between">
+        <Text weight="bold">Related work in other teams</Text>
+        <SmallButton appearance="subtle" onClick={() => load(true)}>
+          Search again
+        </SmallButton>
+      </Inline>
+      {matches.length ? (
+        matches.map((m) => <RelatedItem key={m.key || m.id} m={m} kind={kind} id={id} onDismissed={() => setGone([...gone, m.key || m.id])} />)
+      ) : (
+        <Text size="small" color="color.text.subtlest">No open work elsewhere looks like this.</Text>
+      )}
+    </Stack>
+  );
+}

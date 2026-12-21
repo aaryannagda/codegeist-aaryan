@@ -152,9 +152,23 @@ async function jira(path, opts = {}, asUser = false) {
 }
 
 let confluenceInstalled = true;
+const searchablePages = [];
+const hiddenPagesFromUser = new Set();
 
-async function confluence(path) {
+async function confluence(path, opts = {}, asUser = false) {
   if (path.startsWith('/wiki/api/v2/pages?')) return confluenceInstalled ? response({ results: [] }) : response({ message: 'Unauthorized' }, 401);
+  if (path.startsWith('/wiki/rest/api/search')) {
+    const cql = new URLSearchParams(path.split('?')[1]).get('cql') || '';
+    const ids = /id in \(([^)]*)\)/.exec(cql)?.[1]?.split(',').map((x) => x.trim());
+    const notId = /id != (\d+)/.exec(cql)?.[1];
+    const found = searchablePages
+      .filter((p) => (ids ? ids.includes(p.id) : true) && p.id !== notId)
+      .filter((p) => !(asUser && hiddenPagesFromUser.has(p.id)));
+    return response({
+      results: found.map((p) => ({ content: { id: p.id, type: 'page', title: p.title, space: { key: p.spaceKey, name: p.spaceName } }, excerpt: p.excerpt, url: `/spaces/${p.spaceKey}/pages/${p.id}`, lastModified: '2026-12-01' })),
+      _links: { base: 'https://example.atlassian.net/wiki' },
+    });
+  }
   let m = /^\/wiki\/api\/v2\/pages\/(\d+)/.exec(path);
   if (m) return pages.has(m[1]) ? response(pages.get(m[1])) : response({}, 404);
   if (path.startsWith('/wiki/rest/api/content/search')) return response({ results: [...pages.values()].map((p) => ({ id: p.id, title: p.title })) });
@@ -241,6 +255,8 @@ beforeEach(() => {
   prsByIssueId.clear();
   twgFails = false;
   createdLinks.length = 0;
+  searchablePages.length = 0;
+  hiddenPagesFromUser.clear();
   resetConfluenceProbe();
   resetPermissionCache();
 });
@@ -668,5 +684,91 @@ describe('Phase 2: Fixed before?', () => {
     addIssue('APP-13', 'Users logged out every few minutes on mobile', 'TokenExpiredError from auth.ts refreshToken.', { type: 'Story' });
     await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'APP-13' } });
     expect(store.has('fixes:APP-13')).toBe(false);
+  });
+});
+
+describe('Phase 3: Related work', () => {
+  function seedOtherTeams() {
+    addIssue('FIN-4', 'Multi-currency conversion API for checkout pricing', 'Currency conversion for prices at checkout, daily exchange rates.', { type: 'Epic', assignee: 'Mo Khan', team: 'Payments Core' });
+    addIssue('FIN-5', 'Convert prices to local currency', 'Child of the currency conversion epic.', { parent: 'FIN-4', done: true });
+    addIssue('FIN-6', 'Exchange rate cache', 'Child of the currency conversion epic.', { parent: 'FIN-4' });
+    addIssue('MKT-1', 'Fix currency display bug on invoice PDF', 'Currency symbol shows on the wrong side on invoice PDFs.');
+    searchablePages.push({ id: '901', title: 'RFC: currency conversion service', excerpt: 'Currency conversion for invoices and checkout prices using daily rates.', spaceKey: 'FIN', spaceName: 'Finance Engineering' });
+  }
+
+  it('finds the same work in another team, stores ids only, and shows owner, team and progress', async () => {
+    seedOtherTeams();
+    addIssue('PAY-7', 'Build currency conversion service for invoices', 'Convert invoice totals between currencies using daily rates.', { type: 'Epic' });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'PAY-7' } });
+
+    const stored = store.get('overlap:issue:PAY-7');
+    expect(stored.matches.map((m) => m.key || m.id)).toEqual(expect.arrayContaining(['FIN-4', '901']));
+    expect(stored.matches.map((m) => m.key)).not.toContain('MKT-1');
+    expect(JSON.stringify(stored)).not.toMatch(/Multi-currency|Payments Core/);
+
+    const view = await call('getRelatedWork', { kind: 'issue', id: 'PAY-7' });
+    const epic = view.matches.find((m) => m.key === 'FIN-4');
+    expect(epic).toMatchObject({ team: 'Payments Core', owner: { name: 'Mo Khan', role: 'assignee' }, progress: { done: 1, total: 2 } });
+    const page = view.matches.find((m) => m.kind === 'page');
+    expect(page).toMatchObject({ id: '901', team: 'Finance Engineering', owner: { name: 'Priya Shah', role: 'page owner' } });
+
+    const status = await mod.issueContextStatus({ extension: { issue: { key: 'PAY-7' } } });
+    expect(status.status.value.label).toBe('Related work');
+  });
+
+  it('two users: someone without access to the other project sees neither the item nor the lozenge', async () => {
+    seedOtherTeams();
+    addIssue('PAY-8', 'Build currency conversion service for invoices', 'Convert invoice totals between currencies using daily rates.', { type: 'Epic' });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'PAY-8' } });
+    expect((await call('getRelatedWork', { kind: 'issue', id: 'PAY-8' })).matches.some((m) => m.key === 'FIN-4')).toBe(true);
+
+    // user B cannot open FIN issues or the FIN page
+    hiddenFromUser.add('FIN-4');
+    hiddenPagesFromUser.add('901');
+    const view = await call('getRelatedWork', { kind: 'issue', id: 'PAY-8' }, { accountId: 'acc-b' });
+    expect(view.matches).toEqual([]);
+    expect(JSON.stringify(view)).not.toMatch(/FIN-4|901|currency conversion API/);
+    const status = await mod.issueContextStatus({ extension: { issue: { key: 'PAY-8' } } });
+    expect(status.status.value.label).not.toBe('Related work');
+  });
+
+  it('links, mentions the owner only on a click, and never shows a dismissed pair again', async () => {
+    seedOtherTeams();
+    addIssue('PAY-9', 'Build currency conversion service for invoices', 'Convert invoice totals between currencies using daily rates.', { type: 'Epic' });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'PAY-9' } });
+    expect(comments).toHaveLength(0); // nothing is posted automatically
+
+    expect(await call('linkRelated', { issueKey: 'PAY-9', otherKey: 'FIN-4' })).toEqual({ ok: true });
+    expect(createdLinks[0]).toMatchObject({ type: { name: 'Relates' }, inwardIssue: { key: 'PAY-9' }, outwardIssue: { key: 'FIN-4' } });
+
+    const view = await call('getRelatedWork', { kind: 'issue', id: 'PAY-9' });
+    const epic = view.matches.find((m) => m.key === 'FIN-4');
+    await call('mentionOwner', { issueKey: 'PAY-9', owner: epic.owner, title: epic.title, url: epic.url });
+    expect(comments).toHaveLength(1);
+    expect(comments[0].body.content[0].content[0]).toMatchObject({ type: 'mention', attrs: { id: 'mo khan' } });
+
+    await call('dismissRelated', { kind: 'issue', id: 'PAY-9', otherId: 'FIN-4' });
+    const again = await call('getRelatedWork', { kind: 'issue', id: 'PAY-9', force: true });
+    expect(again.matches.map((m) => m.key)).not.toContain('FIN-4');
+  });
+
+  it('checks plan pages from Confluence and answers agents', async () => {
+    seedOtherTeams();
+    pages.set('950', {
+      id: '950',
+      title: 'Plan: currency conversion service for invoices',
+      status: 'current',
+      spaceId: '42',
+      version: { number: 1 },
+      labels: { results: [{ name: 'plan' }] },
+      _links: { base: 'https://example.atlassian.net/wiki', webui: '/spaces/PAY/pages/950' },
+      body: { atlas_doc_format: { value: JSON.stringify(adfText('Convert invoice totals between currencies using daily rates.')) } },
+    });
+    await mod.onPageEvent({ content: { id: '950', type: 'page' } });
+    expect(store.get('overlap:page:950').matches.map((m) => m.key || m.id)).toContain('FIN-4');
+
+    const res = await mod.findRelatedWorkAction({ text: 'Currency conversion service for invoices. Convert invoice totals between currencies with daily exchange rates.' }, { cloudId: 'cloud-1' });
+    expect(res.agentInstruction).toBe('TALK_TO_OWNERS_FIRST');
+    expect(res.matches.find((m) => m.key === 'FIN-4')).toMatchObject({ owner: 'Mo Khan', team: 'Payments Core' });
   });
 });

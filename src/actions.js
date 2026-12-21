@@ -7,6 +7,7 @@ import { checkIssue, checkProposal, openConflicts } from './services/checker.js'
 import { createDecision, searchDecisions, supersedeDecision } from './services/decisions.js';
 import { ledgerPermissions } from './services/permissions.js';
 import { pastFixesForText, pastFixesView } from './services/pastFixes.js';
+import { relatedWorkForText, relatedWorkView } from './services/relatedWork.js';
 import { saveDecision } from './store/index.js';
 import { ingestPage } from './services/ingest.js';
 
@@ -279,5 +280,36 @@ export async function findPastFixesAction(payload, context) {
     target: issueKey || 'text',
     matches,
     openDuplicate: res.openDuplicate || null,
+  };
+}
+
+export async function findRelatedWorkAction(payload, context) {
+  const cloudId = context?.cloudId || payload?.context?.cloudId || null;
+  const issueKey = payload.issueKey || (!payload.text ? issueKeyFromContext(payload) : null);
+  const pageId = !issueKey && !payload.text ? pageIdFromContext(payload) : null;
+  let res;
+  if (issueKey) res = await relatedWorkView('issue', String(issueKey).toUpperCase(), { cloudId });
+  else if (pageId) res = await relatedWorkView('page', String(pageId), { cloudId });
+  else if (String(payload.text || '').trim()) res = await relatedWorkForText(String(payload.text), { cloudId });
+  else return { summary: 'Describe the work, or give me an issue key.', agentInstruction: 'PROCEED', matches: [] };
+  const matches = res.matches.map((m) => ({
+    kind: m.kind,
+    key: m.key || null,
+    pageId: m.kind === 'page' ? m.id : null,
+    title: m.title || null,
+    url: m.url || null,
+    status: m.status || null,
+    team: m.team || null,
+    owner: m.owner?.name || null,
+    progress: m.progress ? `${m.progress.done}/${m.progress.total} child issues done` : null,
+    pullRequests: m.pullRequests ?? null,
+    score: m.score,
+    reasons: m.reasons,
+  }));
+  const named = matches.map((m) => `${m.key || m.title || `page ${m.pageId}`}${m.team ? ` (${m.team}${m.owner ? `, ${m.owner}` : ''})` : ''}`);
+  return {
+    summary: matches.length ? `Related work already exists: ${named.join('; ')}. Talk to the owners before starting.` : 'No related work found elsewhere.',
+    agentInstruction: matches.length ? 'TALK_TO_OWNERS_FIRST' : 'PROCEED',
+    matches,
   };
 }

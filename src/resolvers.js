@@ -11,6 +11,7 @@ import { SAMPLE_PROPOSALS } from './engine/samples.js';
 import { getAppContext } from '@forge/api';
 import { NOT_ALLOWED, isAdmin, ledgerPermissions } from './services/permissions.js';
 import { pastFixesView } from './services/pastFixes.js';
+import { dismissRelated, linkRelated, mentionOwner, relatedWorkView } from './services/relatedWork.js';
 
 const resolver = new Resolver();
 
@@ -110,6 +111,45 @@ resolver.define('getPastFixes', async (req) => {
   } catch (e) {
     return { error: `Could not look for past fixes: ${e.message}` };
   }
+});
+
+// Related work, for an issue (Jira panel) or a page (Confluence byline)
+resolver.define('getRelatedWork', async (req) => {
+  const p = req.payload || {};
+  const kind = p.kind === 'page' ? 'page' : 'issue';
+  const id = p.id || (kind === 'issue' ? req.context?.extension?.issue?.key : req.context?.extension?.content?.id);
+  if (!id) return { error: 'Nothing in context' };
+  try {
+    return await relatedWorkView(kind, String(id), { cloudId: cloudOf(req), force: Boolean(p.force) });
+  } catch (e) {
+    return { error: `Could not look for related work: ${e.message}` };
+  }
+});
+
+resolver.define('linkRelated', async (req) => {
+  const { issueKey, otherKey } = req.payload || {};
+  if (!issueKey || !otherKey) return { ok: false, problems: ['Two issues are needed'] };
+  try {
+    return await linkRelated(issueKey, otherKey);
+  } catch (e) {
+    return { ok: false, problems: [`Could not link: ${e.message}`] };
+  }
+});
+
+resolver.define('mentionOwner', async (req) => {
+  const { issueKey, owner, title, url } = req.payload || {};
+  if (!issueKey || !owner?.accountId) return { ok: false, problems: ['Nobody to mention'] };
+  try {
+    return await mentionOwner(issueKey, { accountId: owner.accountId, name: owner.name, title, url });
+  } catch (e) {
+    return { ok: false, problems: [`Could not comment: ${e.message}`] };
+  }
+});
+
+resolver.define('dismissRelated', async (req) => {
+  const { kind = 'issue', id, otherId } = req.payload || {};
+  if (!id || !otherId) return { ok: false };
+  return dismissRelated(kind === 'page' ? 'page' : 'issue', String(id), String(otherId));
 });
 
 resolver.define('recheckIssue', async (req) => {
@@ -319,7 +359,16 @@ resolver.define('getPageView', async (req) => {
     check = await saveCheck('page', pageId, { ...check, version: page.version });
   }
   const own = decisions.filter((d) => d.source?.pageId === String(pageId)).map(decisionCard);
-  return { pageId, title: page.title, check: { ...check, findings: await enrichFindings(check.findings) }, own, ledgerSize: decisions.length };
+  const settings = await getSettings();
+  return {
+    pageId,
+    title: page.title,
+    labels: page.labels || [],
+    relatedLabels: (settings.relatedPageLabels || []).map((l) => String(l).toLowerCase()),
+    check: { ...check, findings: await enrichFindings(check.findings) },
+    own,
+    ledgerSize: decisions.length,
+  };
 });
 
 resolver.define('importPage', async (req) => {

@@ -275,6 +275,37 @@ export async function searchPages(cql, { max = 25, asUser = false } = {}) {
   }));
 }
 
+/**
+ * Confluence content search (CQL) with excerpts and spaces in one call.
+ * @returns {Promise<{id: string, title: string, spaceKey: string, spaceName: string, url: string, excerpt: string, lastModified: string}[]>}
+ */
+export async function searchConfluence(cql, { max = 25, asUser = false } = {}) {
+  const params = new URLSearchParams({ cql, limit: String(Math.min(max, 50)), excerpt: 'indexed', expand: 'content.space' });
+  const res = await json(await requester(asUser).requestConfluence(route`/wiki/rest/api/search?${params}`), 'Confluence search');
+  const base = res._links?.base || `${(await siteBaseUrl()).replace(/\/$/, '')}/wiki`;
+  return (res.results || [])
+    .filter((r) => r.content?.id && (r.content.type || 'page') === 'page')
+    .map((r) => ({
+      id: String(r.content.id),
+      title: r.content.title || r.title || '',
+      spaceKey: r.content.space?.key || '',
+      spaceName: r.content.space?.name || r.resultGlobalContainer?.title || '',
+      url: r.url ? `${base}${r.url}` : r.content._links?.webui ? `${base}${r.content._links.webui}` : '',
+      excerpt: String(r.excerpt || '').replace(/@@@(?:end)?hl@@@/g, '').replace(/\s+/g, ' ').trim(),
+      lastModified: r.lastModified || '',
+    }));
+}
+
+/** A project's lead, as the user (owner of last resort for related work). */
+export async function projectLead(key, { asUser = true } = {}) {
+  try {
+    const p = await json(await requester(asUser).requestJira(route`/rest/api/3/project/${key}`), `project ${key}`);
+    return p.lead ? { accountId: p.lead.accountId, name: p.lead.displayName || '' } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Pages containing inline decisions created recently (the editor's /decision items). */
 export async function findRecentPages(days = 90, max = 50) {
   const cql = `type = page AND lastmodified >= now("-${Number(days) || 90}d") ORDER BY lastmodified DESC`;

@@ -4,7 +4,7 @@
 // sublinear. Error signatures, when the report has any, carry their own share of the score.
 
 import { normalize } from './text.js';
-import { extractDistinctiveBigrams, staticWeight, terms } from './similarity.js';
+import { extractDistinctiveBigrams, twoWayOverlap, weightedProfile } from './similarity.js';
 import { extractSignatures, signatureOverlap } from './signatures.js';
 
 export const LIKELY = 0.6;
@@ -25,26 +25,7 @@ const WEIGHTS_TEXT_ONLY = { text: 0.75, signatures: 0, component: 0.15, recency:
 
 /** Weighted term profile of a bug: summary words count double. */
 function profile(bug) {
-  const weights = new Map();
-  const add = (text, factor) => {
-    for (const t of terms(text)) {
-      if (BUG_STOPWORDS.has(t)) continue;
-      weights.set(t, Math.max(weights.get(t) || 0, staticWeight(t) * factor));
-    }
-  };
-  add(bug.description, 1);
-  add(bug.summary, 2);
-  return weights;
-}
-
-function coverageOf(a, b) {
-  let total = 0;
-  let hit = 0;
-  for (const [t, w] of a) {
-    total += w;
-    if (b.has(t)) hit += w;
-  }
-  return total ? hit / total : 0;
+  return weightedProfile([{ text: bug.description || '', factor: 1 }, { text: bug.summary || '', factor: 2 }], BUG_STOPWORDS);
 }
 
 /**
@@ -53,10 +34,7 @@ function coverageOf(a, b) {
  * coupon is empty"; counting what the other report says that this one does not, it is not.
  */
 function textOverlap(cur, cand, curText, candText) {
-  const recall = coverageOf(cur, cand);
-  const precision = coverageOf(cand, cur);
-  const score = recall + precision ? (2 * recall * precision) / (recall + precision) : 0;
-  const shared = [...cur.keys()].filter((t) => cand.has(t));
+  const { score, shared } = twoWayOverlap(cur, cand);
   // shared two-word phrases, for the explanation only
   const curPhrases = new Map(extractDistinctiveBigrams(curText, { limit: 20 }).map((b) => [b.key, b.phrase]));
   const sharedPhrases = extractDistinctiveBigrams(candText, { limit: 40 })

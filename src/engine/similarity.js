@@ -153,3 +153,70 @@ export function bm25Similarity(aTerms, bTerms, stats, opts = {}) {
   if (!self) return 0;
   return Math.min(1, scoreBM25(aTerms, bTerms, stats, opts) / self);
 }
+
+/**
+ * Weighted term profile: each term keeps its highest static weight times the factor of the part
+ * it appears in (a title can count double).
+ * @param {{text: string, factor?: number}[]} parts
+ * @param {Set<string>} [extraStop] more words to ignore
+ * @returns {Map<string, number>}
+ */
+export function weightedProfile(parts, extraStop = new Set()) {
+  const weights = new Map();
+  for (const { text, factor = 1 } of parts) {
+    for (const t of terms(text)) {
+      if (extraStop.has(t)) continue;
+      weights.set(t, Math.max(weights.get(t) || 0, staticWeight(t) * factor));
+    }
+  }
+  return weights;
+}
+
+function coverageOf(a, b) {
+  let total = 0;
+  let hit = 0;
+  for (const [t, w] of a) {
+    total += w;
+    if (b.has(t)) hit += w;
+  }
+  return total ? hit / total : 0;
+}
+
+/**
+ * Two-way overlap: the F1 of each profile's weight found in the other. Counting what the other
+ * text says that this one does not keeps "currency conversion" apart from "currency display".
+ * Independent of any candidate pool, so one threshold holds everywhere.
+ */
+export function twoWayOverlap(a, b) {
+  const recall = coverageOf(a, b);
+  const precision = coverageOf(b, a);
+  const score = recall + precision ? (2 * recall * precision) / (recall + precision) : 0;
+  return { score, shared: [...a.keys()].filter((t) => b.has(t)) };
+}
+
+/**
+ * Distinctive word pairs: neighbouring content words within a clause, stopwords skipped and order
+ * ignored, so "bulk shipment CSV import" and "import shipments in bulk from CSV" share
+ * {bulk, shipment}. Keys are stems; values are the words as written in this text.
+ * @param {string} text
+ * @param {Set<string>} [extraStop]
+ * @returns {Map<string, string>} "bulk|shipment" -> "bulk shipment"
+ */
+export function pairKeys(text, extraStop = new Set()) {
+  const out = new Map();
+  let prev = null;
+  for (const tok of tokenize(text)) {
+    if (tok === BOUNDARY) {
+      prev = null;
+      continue;
+    }
+    if (!isTermToken(tok) || tok.length < 3 || extraStop.has(stem(tok))) continue;
+    const s = stem(tok);
+    if (prev && prev.s !== s) {
+      const key = [prev.s, s].sort().join('|');
+      if (!out.has(key)) out.set(key, `${prev.w} ${tok}`);
+    }
+    prev = { s, w: tok };
+  }
+  return out;
+}

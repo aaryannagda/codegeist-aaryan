@@ -1,6 +1,6 @@
 ---
 name: precedent
-description: Check planned code changes against the team's recorded architecture and product decisions (Precedent decision ledger in Jira/Confluence) before adopting, replacing or removing a technology, vendor, library or architectural approach, and record new decisions when the user makes one.
+description: Check planned code changes against the team's recorded architecture and product decisions (Precedent decision ledger in Jira/Confluence) before adopting, replacing or removing a technology, vendor, library or architectural approach; look up past fixes before fixing a bug; find related work in other teams before starting a feature; and record new decisions when the user makes one.
 ---
 
 # Precedent: respect the team's decisions
@@ -37,6 +37,19 @@ Also:
 - `reviewOverdue: true`: say the decision is past its review date; revisiting it may be the right move.
 
 Use `search-decisions` / `get-decision` when the user asks why something is the way it is ("why do we use Keycloak?").
+
+## Before fixing a bug: `find-past-fixes`
+
+Call it with the Jira `issueKey`, or with `text` that quotes the error message or exception name, **before you write a fix**. It returns resolved bugs that look like the same one and whether their fix held.
+
+- `INSPECT_REVERT_BEFORE_REAPPLYING`: a past fix for this bug was reverted. Read the revert pull request (`revertPullRequests[].url`, e.g. with `gh pr diff`) and tell the user why it was rolled back before you reapply anything like it.
+- `READ_WHY_THE_FIX_DID_NOT_HOLD`: the bug was fixed, then reopened. Read the past bug first; the obvious fix may already have failed.
+- `READ_PAST_FIX_FIRST`: the same bug was fixed before. Look at how (`pullRequests`), and say so to the user.
+- `PROCEED`: nothing similar was fixed before. `outcome: no_revert_detected` means no revert was found, not that the fix is proven.
+
+## Before starting a feature: `find-related-work`
+
+Call it with a short description of what you are about to build (or the epic's `issueKey`). On `TALK_TO_OWNERS_FIRST`, tell the user which team already has open work on it (`team`, `owner`, `progress`, `url`) before you write code that may duplicate it.
 
 ## Recording decisions
 

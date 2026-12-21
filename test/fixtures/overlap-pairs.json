@@ -1,0 +1,605 @@
+{
+ "about": "Gate 2 for Related work: 20 pairs of the same work planned twice, and 20 near misses from the same area (shared topic words, different work). A near miss must never be called related, and no wrong item may reach the top 3.",
+ "pairs": [
+  {
+   "id": 1,
+   "related": true,
+   "a": {
+    "title": "Build currency conversion service for invoices",
+    "text": "Convert invoice totals between currencies using daily rates."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P1",
+    "key": "OTHER-1",
+    "title": "Multi-currency conversion API for checkout pricing",
+    "text": "Currency conversion for prices at checkout, daily exchange rates."
+   }
+  },
+  {
+   "id": 2,
+   "related": true,
+   "a": {
+    "title": "Customer notification preferences center",
+    "text": "Let customers choose which notifications they get and on which channel."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P2",
+    "key": "OTHER-2",
+    "title": "Notification preferences page for customers",
+    "text": "Customers pick notification channels and opt out of marketing notifications."
+   }
+  },
+  {
+   "id": 3,
+   "related": true,
+   "a": {
+    "title": "Driver onboarding document verification",
+    "text": "Verify licence and insurance documents during driver onboarding."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P3",
+    "key": "OTHER-3",
+    "title": "Automate document verification for new drivers",
+    "text": "Automatic verification of licence and insurance documents for drivers."
+   }
+  },
+  {
+   "id": 4,
+   "related": true,
+   "a": {
+    "title": "Route optimization engine v2",
+    "text": "Rewrite the route optimization engine to handle time windows."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P4",
+    "key": "OTHER-4",
+    "title": "Replace route optimization with an OR-Tools solver",
+    "text": "Route optimization with time windows using OR-Tools."
+   }
+  },
+  {
+   "id": 5,
+   "related": true,
+   "a": {
+    "title": "Partner webhook delivery retries",
+    "text": "Retry failed webhook deliveries to partners with backoff."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P5",
+    "key": "OTHER-5",
+    "title": "Reliable webhook delivery for partner integrations",
+    "text": "Partner webhook delivery with retries, backoff and a dead letter queue."
+   }
+  },
+  {
+   "id": 6,
+   "related": true,
+   "a": {
+    "title": "Address validation at checkout",
+    "text": "Validate shipping addresses before the order is placed."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P6",
+    "key": "OTHER-6",
+    "title": "Validate shipping addresses with an address validation API",
+    "text": "Address validation API call for shipping addresses at checkout."
+   }
+  },
+  {
+   "id": 7,
+   "related": true,
+   "a": {
+    "title": "Proof of delivery photo capture",
+    "text": "Drivers take a photo as proof of delivery."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P7",
+    "key": "OTHER-7",
+    "title": "Photo capture for proof of delivery in the driver app",
+    "text": "Capture a proof of delivery photo at the door."
+   }
+  },
+  {
+   "id": 8,
+   "related": true,
+   "a": {
+    "title": "Fraud detection rules for new accounts",
+    "text": "Flag risky signups with fraud detection rules."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P8",
+    "key": "OTHER-8",
+    "title": "Rule-based fraud detection for signups",
+    "text": "Fraud detection rules that score new signups."
+   }
+  },
+  {
+   "id": 9,
+   "related": true,
+   "a": {
+    "title": "Self-service password reset",
+    "text": "Users reset their password by email without support."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P9",
+    "key": "OTHER-9",
+    "title": "Password reset via email and SMS",
+    "text": "Self-service password reset with email or SMS codes."
+   }
+  },
+  {
+   "id": 10,
+   "related": true,
+   "a": {
+    "title": "Warehouse slotting optimization",
+    "text": "Place fast-moving SKUs near packing stations."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P10",
+    "key": "OTHER-10",
+    "title": "Optimize warehouse slotting with demand data",
+    "text": "Warehouse slotting driven by SKU demand data."
+   }
+  },
+  {
+   "id": 11,
+   "related": true,
+   "a": {
+    "title": "Dynamic pricing for same-day delivery",
+    "text": "Price same-day delivery by demand and driver supply."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P11",
+    "key": "OTHER-11",
+    "title": "Same-day delivery dynamic pricing experiment",
+    "text": "Experiment with dynamic pricing for same-day delivery slots."
+   }
+  },
+  {
+   "id": 12,
+   "related": true,
+   "a": {
+    "title": "Carrier rate shopping at checkout",
+    "text": "Compare carrier rates for each shipment at checkout."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P12",
+    "key": "OTHER-12",
+    "title": "Rate shopping across carriers for every shipment",
+    "text": "Carrier rate shopping picks the cheapest carrier rate per shipment."
+   }
+  },
+  {
+   "id": 13,
+   "related": true,
+   "a": {
+    "title": "Customs documentation generation",
+    "text": "Generate customs forms for international parcels."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P13",
+    "key": "OTHER-13",
+    "title": "Generate customs documentation for international parcels",
+    "text": "Customs documentation generation for cross-border parcels."
+   }
+  },
+  {
+   "id": 14,
+   "related": true,
+   "a": {
+    "title": "Real-time ETA predictions",
+    "text": "Predict arrival times from live driver positions."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P14",
+    "key": "OTHER-14",
+    "title": "ETA prediction model for live tracking",
+    "text": "ETA predictions from live driver positions for tracking pages."
+   }
+  },
+  {
+   "id": 15,
+   "related": true,
+   "a": {
+    "title": "Returns label printing at drop-off points",
+    "text": "Customers print a returns label at partner drop-off points."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P15",
+    "key": "OTHER-15",
+    "title": "Print returns labels at partner drop-off locations",
+    "text": "Returns label printing for parcels dropped off at partner shops."
+   }
+  },
+  {
+   "id": 16,
+   "related": true,
+   "a": {
+    "title": "Audit log export for enterprise customers",
+    "text": "Enterprise customers export the audit log to their SIEM."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P16",
+    "key": "OTHER-16",
+    "title": "Enterprise audit log export to SIEM",
+    "text": "Audit log export for enterprise customers, streamed to Splunk."
+   }
+  },
+  {
+   "id": 17,
+   "related": true,
+   "a": {
+    "title": "SSO for the partner portal",
+    "text": "Partner portal users sign in with SAML SSO."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P17",
+    "key": "OTHER-17",
+    "title": "Partner portal single sign-on with SAML",
+    "text": "SAML single sign-on for partner portal users."
+   }
+  },
+  {
+   "id": 18,
+   "related": true,
+   "a": {
+    "title": "Bulk shipment CSV import",
+    "text": "Import thousands of shipments from a CSV file."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P18",
+    "key": "OTHER-18",
+    "title": "Import shipments in bulk from CSV files",
+    "text": "Bulk shipment import from CSV uploads."
+   }
+  },
+  {
+   "id": 19,
+   "related": true,
+   "a": {
+    "title": "Offline mode for the driver app",
+    "text": "The driver app keeps working with no signal."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P19",
+    "key": "OTHER-19",
+    "title": "Driver app offline support for poor coverage",
+    "text": "Offline mode for drivers in areas with poor coverage."
+   }
+  },
+  {
+   "id": 20,
+   "related": true,
+   "a": {
+    "title": "Invoice dispute workflow",
+    "text": "Customers dispute an invoice line and finance reviews it."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "P20",
+    "key": "OTHER-20",
+    "title": "Workflow for customers to dispute invoices",
+    "text": "Invoice dispute workflow with finance review."
+   }
+  },
+  {
+   "id": 21,
+   "related": false,
+   "a": {
+    "title": "Build currency conversion service for invoices",
+    "text": "Convert invoice totals between currencies using daily rates."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N1",
+    "key": "NEAR-1",
+    "title": "Fix currency display bug on invoice PDF",
+    "text": "Currency symbol shows on the wrong side on invoice PDFs."
+   }
+  },
+  {
+   "id": 22,
+   "related": false,
+   "a": {
+    "title": "Customer notification preferences center",
+    "text": "Let customers choose which notifications they get and on which channel."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N2",
+    "key": "NEAR-2",
+    "title": "Fix notification email template typo",
+    "text": "Typo in the shipped notification email template."
+   }
+  },
+  {
+   "id": 23,
+   "related": false,
+   "a": {
+    "title": "Driver onboarding document verification",
+    "text": "Verify licence and insurance documents during driver onboarding."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N3",
+    "key": "NEAR-3",
+    "title": "Driver onboarding funnel analytics",
+    "text": "Measure drop-off in the driver onboarding funnel."
+   }
+  },
+  {
+   "id": 24,
+   "related": false,
+   "a": {
+    "title": "Route optimization engine v2",
+    "text": "Rewrite the route optimization engine to handle time windows."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N4",
+    "key": "NEAR-4",
+    "title": "Route map UI redesign",
+    "text": "New colours and icons for the route map."
+   }
+  },
+  {
+   "id": 25,
+   "related": false,
+   "a": {
+    "title": "Partner webhook delivery retries",
+    "text": "Retry failed webhook deliveries to partners with backoff."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N5",
+    "key": "NEAR-5",
+    "title": "Partner portal analytics dashboard",
+    "text": "Charts of partner shipment volumes in the portal."
+   }
+  },
+  {
+   "id": 26,
+   "related": false,
+   "a": {
+    "title": "Address validation at checkout",
+    "text": "Validate shipping addresses before the order is placed."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N6",
+    "key": "NEAR-6",
+    "title": "Checkout page performance",
+    "text": "Cut checkout page load time by half."
+   }
+  },
+  {
+   "id": 27,
+   "related": false,
+   "a": {
+    "title": "Proof of delivery photo capture",
+    "text": "Drivers take a photo as proof of delivery."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N7",
+    "key": "NEAR-7",
+    "title": "Delivery fee calculation for rural areas",
+    "text": "Charge a rural delivery fee by distance."
+   }
+  },
+  {
+   "id": 28,
+   "related": false,
+   "a": {
+    "title": "Fraud detection rules for new accounts",
+    "text": "Flag risky signups with fraud detection rules."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N8",
+    "key": "NEAR-8",
+    "title": "New account welcome email",
+    "text": "Send a welcome email to new accounts."
+   }
+  },
+  {
+   "id": 29,
+   "related": false,
+   "a": {
+    "title": "Self-service password reset",
+    "text": "Users reset their password by email without support."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N9",
+    "key": "NEAR-9",
+    "title": "Password strength policy",
+    "text": "Require longer passwords for admin users."
+   }
+  },
+  {
+   "id": 30,
+   "related": false,
+   "a": {
+    "title": "Warehouse slotting optimization",
+    "text": "Place fast-moving SKUs near packing stations."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N10",
+    "key": "NEAR-10",
+    "title": "Warehouse staff scheduling",
+    "text": "Shift planning for warehouse staff."
+   }
+  },
+  {
+   "id": 31,
+   "related": false,
+   "a": {
+    "title": "Dynamic pricing for same-day delivery",
+    "text": "Price same-day delivery by demand and driver supply."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N11",
+    "key": "NEAR-11",
+    "title": "Same-day delivery driver bonuses",
+    "text": "Pay drivers a bonus for same-day delivery shifts."
+   }
+  },
+  {
+   "id": 32,
+   "related": false,
+   "a": {
+    "title": "Carrier rate shopping at checkout",
+    "text": "Compare carrier rates for each shipment at checkout."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N12",
+    "key": "NEAR-12",
+    "title": "Carrier API outage alerts",
+    "text": "Alert on-call when a carrier API is down."
+   }
+  },
+  {
+   "id": 33,
+   "related": false,
+   "a": {
+    "title": "Customs documentation generation",
+    "text": "Generate customs forms for international parcels."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N13",
+    "key": "NEAR-13",
+    "title": "API documentation site refresh",
+    "text": "New look for the public API documentation site."
+   }
+  },
+  {
+   "id": 34,
+   "related": false,
+   "a": {
+    "title": "Real-time ETA predictions",
+    "text": "Predict arrival times from live driver positions."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N14",
+    "key": "NEAR-14",
+    "title": "Real-time driver chat",
+    "text": "Chat between dispatchers and drivers."
+   }
+  },
+  {
+   "id": 35,
+   "related": false,
+   "a": {
+    "title": "Returns label printing at drop-off points",
+    "text": "Customers print a returns label at partner drop-off points."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N15",
+    "key": "NEAR-15",
+    "title": "Returns policy page copy",
+    "text": "Rewrite the returns policy text."
+   }
+  },
+  {
+   "id": 36,
+   "related": false,
+   "a": {
+    "title": "Audit log export for enterprise customers",
+    "text": "Enterprise customers export the audit log to their SIEM."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N16",
+    "key": "NEAR-16",
+    "title": "Error log retention for staging",
+    "text": "Keep staging error logs for 7 days."
+   }
+  },
+  {
+   "id": 37,
+   "related": false,
+   "a": {
+    "title": "SSO for the partner portal",
+    "text": "Partner portal users sign in with SAML SSO."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N17",
+    "key": "NEAR-17",
+    "title": "Partner portal dark mode",
+    "text": "Dark theme for the partner portal."
+   }
+  },
+  {
+   "id": 38,
+   "related": false,
+   "a": {
+    "title": "Bulk shipment CSV import",
+    "text": "Import thousands of shipments from a CSV file."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N18",
+    "key": "NEAR-18",
+    "title": "CSV export for finance reports",
+    "text": "Finance exports monthly reports as CSV."
+   }
+  },
+  {
+   "id": 39,
+   "related": false,
+   "a": {
+    "title": "Offline mode for the driver app",
+    "text": "The driver app keeps working with no signal."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N19",
+    "key": "NEAR-19",
+    "title": "Driver app dark mode",
+    "text": "Dark theme for the driver app."
+   }
+  },
+  {
+   "id": 40,
+   "related": false,
+   "a": {
+    "title": "Invoice dispute workflow",
+    "text": "Customers dispute an invoice line and finance reviews it."
+   },
+   "b": {
+    "kind": "issue",
+    "id": "N20",
+    "key": "NEAR-20",
+    "title": "Invoice numbering format change",
+    "text": "Invoice numbers get a year prefix."
+   }
+  }
+ ]
+}

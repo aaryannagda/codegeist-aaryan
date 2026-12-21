@@ -57,6 +57,7 @@ modules:
         - list-conflicts
         - import-page
         - find-past-fixes
+        - find-related-work
       followUpPrompt: Suggest one short next step, such as checking a related issue,
         opening the source decision, or proposing a superseding decision.
   rovo:mcp:
@@ -69,6 +70,7 @@ modules:
         - record-decision
         - list-conflicts
         - find-past-fixes
+        - find-related-work
 
   action:
     - key: search-decisions
@@ -277,6 +279,24 @@ modules:
           required: false
           description: A Jira bug to look up instead of text, for example PROJ-42
 
+    - key: find-related-work
+      name: Find related work
+      function: action-related-work
+      actionVerb: GET
+      description: Before starting a piece of work, find open epics, issues and plan pages in other teams that are about the same thing, with owner, team and progress. Returns matches and an agentInstruction.
+      inputs:
+        text:
+          title: Work description
+          type: string
+          required: false
+          description: What you plan to build, in plain language. Leave empty to use the current
+            Jira issue or Confluence page.
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: A Jira issue or epic to look up instead of text, for example PROJ-42
+
   # ------------------------------------------------------------------ Events
   trigger:
     - key: issue-events
@@ -324,6 +344,8 @@ modules:
       handler: index.importPageAction
     - key: action-past-fixes
       handler: index.findPastFixesAction
+    - key: action-related-work
+      handler: index.findRelatedWorkAction
 
 resources:
   - key: issue-ui

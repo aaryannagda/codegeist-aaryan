@@ -9,4 +9,5 @@ export {
   listConflictsAction,
   importPageAction,
   findPastFixesAction,
+  findRelatedWorkAction,
 } from './actions.js';

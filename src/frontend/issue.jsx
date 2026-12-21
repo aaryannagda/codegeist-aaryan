@@ -21,7 +21,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, router } from '@forge/bridge';
 import { FindingCard, SmallButton, timeAgo } from './shared.jsx';
-import { PastFixesSection } from './sections.jsx';
+import { PastFixesSection, RelatedWorkSection } from './sections.jsx';
 
 function IntentionalForm({ onSave, onCancel, busy }) {
   const [note, setNote] = useState('');
@@ -156,6 +156,7 @@ function App() {
         </Stack>
       </SectionMessage>
       <PastFixesSection issueKey={view.issueKey} auto={false} />
+      <RelatedWorkSection kind="issue" id={view.issueKey} auto={false} />
       </Stack>
     );
   }
@@ -249,6 +250,7 @@ function App() {
       ) : null}
 
       <PastFixesSection issueKey={issueKey} auto={(view.features?.bugTypes || []).includes(check.issueType)} />
+      <RelatedWorkSection kind="issue" id={issueKey} auto={(view.features?.relatedTypes || []).includes(check.issueType)} />
 
       {acknowledged.length ? (
         <Stack space="space.100">

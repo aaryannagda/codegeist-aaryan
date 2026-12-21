@@ -163,7 +163,8 @@ export function stem(word) {
   if (w.endsWith('ies') && w.length > 4) w = w.slice(0, -3) + 'y';
   else if (w.endsWith('sses')) w = w.slice(0, -2);
   else if (w.endsWith('s') && !/(ss|us|is)$/.test(w)) w = w.slice(0, -1);
-  if (w.endsWith('ation') && w.length > 7) w = w.slice(0, -4); // migration -> migrat
+  if (/i[sz]ation$/.test(w) && w.length > 8) w = w.slice(0, -5); // optimization -> optimiz, like optimize
+  else if (w.endsWith('ation') && w.length > 7) w = w.slice(0, -4); // migration -> migrat
   else if (w.endsWith('ing') && w.length - 3 >= 3) w = w.slice(0, -3);
   else if (w.endsWith('ed') && w.length - 2 >= 3) w = w.slice(0, -2);
   if (w.endsWith('e') && w.length > 3) w = w.slice(0, -1);

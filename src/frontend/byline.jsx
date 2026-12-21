@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import ForgeReconciler, { Button, Inline, SectionMessage, Spinner, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { FindingCard, SmallButton, StatusLozenge, timeAgo } from './shared.jsx';
+import { RelatedWorkSection } from './sections.jsx';
 
 function App() {
   const [view, setView] = useState(null);
@@ -86,6 +87,8 @@ function App() {
           ))}
         </Stack>
       ) : null}
+
+      <RelatedWorkSection kind="page" id={view.pageId} auto={(view.labels || []).some((l) => (view.relatedLabels || []).includes(String(l).toLowerCase()))} />
 
       <Inline space="space.100" alignBlock="center" spread="space-between">
         <Text size="small" color="color.text.subtlest">Checked {timeAgo(view.check?.checkedAt)}</Text>
