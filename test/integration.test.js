@@ -59,6 +59,7 @@ function response(body, status = 200, headers = {}) {
 // @forge/events: pushed events wait here until a test delivers them to the worker
 const queued = [];
 let rateLimitSearchOnce = false;
+let rejectIssueType = null;
 vi.mock('@forge/events', () => ({
   Queue: class {
     constructor({ key }) {
@@ -171,6 +172,8 @@ async function jira(path, opts = {}, asUser = false) {
       return response({ errorMessages: ['Rate limit exceeded'] }, 429, { 'retry-after': '3' });
     }
     const params = new URLSearchParams(path.split('?')[1]);
+    if (rejectIssueType && (params.get('jql') || '').includes(`"${rejectIssueType}"`))
+      return response({ errorMessages: [`The value '${rejectIssueType}' does not exist for the field 'issuetype'.`] }, 400);
     const found = runJql(params.get('jql') || '').filter((i) => !(asUser && hiddenFromUser.has(i.key)));
     const start = Number(params.get('nextPageToken') || 0);
     const max = Number(params.get('maxResults')) || 50;
@@ -287,6 +290,7 @@ beforeEach(() => {
   hiddenPagesFromUser.clear();
   queued.length = 0;
   rateLimitSearchOnce = false;
+  rejectIssueType = null;
   resetConfluenceProbe();
   resetPermissionCache();
 });
@@ -707,6 +711,15 @@ describe('Phase 2: Fixed before?', () => {
     addIssue('OPS-1', 'Users logged out every few minutes on mobile', 'TokenExpiredError from auth.ts refreshToken after the release.', { type: 'Bug', components: ['auth'] });
     await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'OPS-1' } });
     expect(comments.filter((c) => c.key === 'OPS-1')).toHaveLength(0);
+  });
+
+  it('still searches when a configured bug type does not exist on the site', async () => {
+    seedPastBugs();
+    await call('saveSettings', { bugTypes: 'Bug, Defect' });
+    rejectIssueType = 'Defect';
+    addIssue('APP-14', 'Users logged out every few minutes on mobile', 'TokenExpiredError from auth.ts refreshToken.', { type: 'Bug', components: ['auth'] });
+    await mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key: 'APP-14' } });
+    expect(store.get('fixes:APP-14').matches[0]?.key).toBe('APP-1');
   });
 
   it('leaves stories alone', async () => {

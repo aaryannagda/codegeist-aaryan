@@ -16,6 +16,15 @@ Precedent is an Atlassian Forge app that turns decisions into a living ledger an
 | **Coding agents (MCP)** | Claude Code, Cursor and other MCP clients call `check-against-decisions` before they start work that adopts, replaces or removes a technology. |
 | **Teamwork Graph** | Shows *who to ask* (owners/contributors of the decision's source page) and *whether code is already moving* (pull requests linked to the conflicting issue). |
 
+Two more questions, asked the same way:
+
+| Question | What happens |
+|---|---|
+| **Fixed before?** | When a bug is filed, Precedent finds resolved bugs that look like the same one (shared error signatures, two-way text overlap) and says whether the fix held: a `Revert "…"` pull request, a reopening, or a regression link. The lozenge reads *Fix was reverted* when one did not. |
+| **Related work** | When an epic is created or a plan / RFC page is published, Precedent finds open work in other teams' projects and spaces about the same thing, with owner, team, epic progress and linked pull requests. One click links the issues or mentions the owner. |
+
+Both are computed as the app but shown as the viewer: only issue keys and scores are stored, and every title, owner and status is re-read with the viewer's permissions, so nobody learns about work they cannot open.
+
 Decisions are not blockers. Precedent makes sure a change is made knowingly: follow the decision, mark the work as an intentional exception (with a note), or propose superseding the decision, which goes through the ledger as a *proposed* decision until someone accepts it.
 
 ## Who it's for
@@ -42,6 +51,9 @@ Examples from the test-suite (sample ledger):
 | "Use Keycloak instead of Firebase Auth for the partner portal" | **aligned** with DEC-1 |
 | "Add GraphQL playground link to internal docs" | **possible** only: GraphQL is a modifier and the topic is off |
 | "Use Firebase Cloud Messaging for push notifications" | not a conflict: partial match, unrelated topic |
+| "Store returns as documents in a document database" | **possible** with DEC-2: a category the team rejected MongoDB and DynamoDB from |
+| "Evaluate Amplitude for driver funnels" | **possible** with DEC-4: an alternative to the chosen Snowplow |
+| "A partner said they use GraphQL internally" | not a conflict: somebody else's choice |
 | "Add Mixpannel to the onboarding funnel" | **possible** with DEC-4: reads the misspelling as Mixpanel and says so; a guessed spelling can ask, never accuse |
 | "Expose the catalog over Graph-QL" | **conflict** with DEC-5: split or dashed names ("Graph-QL", "Mix panel") are the same name |
 
@@ -49,9 +61,10 @@ Examples from the test-suite (sample ledger):
 
 - `jira:issueContext` (with a dynamic status lozenge) and `jira:globalPage` (Decision Ledger)
 - `confluence:contentBylineItem` and `confluence:globalPage`
-- `rovo:agent` *Precedent*, with 7 `action` modules (search, get, check, record, supersede, list conflicts, import page)
-- `rovo:mcp` exposing 5 of those actions as MCP tools
+- `rovo:agent` *Precedent*, with 9 `action` modules (search, get, check, record, supersede, list conflicts, import page, find past fixes, find related work)
+- `rovo:mcp` exposing 7 of those actions as MCP tools
 - `trigger` on `avi:jira:created/updated:issue` (with `ignoreSelf`) and `avi:confluence:created/updated:page` (the app skips its own edits in code), plus a daily `scheduledTrigger` safety net
+- `consumer` on an async events queue: backlog scans and Confluence imports in batches of 25, with live progress and Retry-After handling
 - Teamwork Graph curated queries: `jiraWorkItemLinkedExternalPullRequests`, `confluencePageOwners`, `confluencePageContributors`
 - Cross-product app: Jira required, Confluence optional, one shared ledger
 
@@ -91,7 +104,8 @@ cd codegeist-aaryan
 npm ci
 
 # 3. Check it works locally (no Atlassian account needed)
-npm test                        # 100 unit + integration tests: engine, page readers, full service flow with fakes
+npm test                        # 176 unit + integration tests: engine, gates, page readers, full service flow with fakes
+npm run eval                    # precision / recall / F1 of the matcher on 106 labelled cases, per sensitivity mode
 npm run check                   # bundles the backend and the three UIs with esbuild, to catch import errors
 
 # 4. Make it your own app
@@ -131,18 +145,22 @@ Then follow steps 2 to 7 of *Install and try it* on your site. The MCP command i
 |---|---|
 | `manifest.yml` | Forge modules, permissions, runtime and the cross-product setup |
 | `src/index.js` | Entry point: exports every function handler named in the manifest |
-| `src/engine/` | The matcher and page readers: pure functions with no Forge APIs, unit-tested |
-| `src/services/` | Jira, Confluence and Teamwork Graph clients, decision import, the checker |
-| `src/store/` | Forge storage (KVS) helpers |
+| `src/engine/` | The matcher, similarity (BM25, word pairs), product categories, bug signatures, revert detection, overlap and page readers: pure functions with no Forge APIs, unit-tested |
+| `src/services/` | Jira, Confluence and Teamwork Graph clients, decision import, the checker, past fixes, related work, permissions, queued jobs |
+| `src/workers/` | The async-events consumer for queued scans and imports |
+| `src/store/` | Forge storage (KVS): transactions, the compact matcher index, TTL'd results |
 | `src/resolvers.js`, `src/frontend/` | UI Kit screens: issue panel, Decision Ledger, Confluence byline |
 | `src/actions.js` | Rovo and MCP action handlers |
 | `src/triggers.js` | Issue and page events, daily sync, issue status lozenge |
 | `prompts/precedent.txt` | The Rovo agent's instructions |
 | `skills/precedent/SKILL.md` | Skill for coding agents that use the MCP tools |
-| `test/` | Vitest suites |
+| `test/` | Vitest suites; `test/fixtures/` holds the golden evaluation (106 cases) and the Fixed before? and Related work gates (40 pairs each) |
+| `scripts/eval.mjs` | `npm run eval` report |
 
 ## Limits and next steps
 
-- Matching is lexical with a curated alias table. It understands technology and vendor choices well, and broad policy decisions ("no Friday deploys") less well; Rovo covers those conversationally.
+- Matching is lexical, with a curated alias table, spelling repair against the ledger's own option names and about 50 product categories. It understands technology and vendor choices well, and broad policy decisions ("no Friday deploys") less well; Rovo covers those conversationally.
+- Quality gates run with the tests: conflict precision of 95% or more in every sensitivity mode on the golden cases; no hard-negative bug pair called "likely the same bug"; no near miss called related work.
+- Revert pull requests come from Teamwork Graph, which runs only as a user: the panel and agents see them, the bug-created trigger sees reopenings and regression links only.
 - Teamwork Graph and `rovo:mcp` are Forge Preview features; Precedent degrades gracefully when either is unavailable.
-- Next: Bitbucket pull-request checks, per-project decision scopes, and decision expiry reminders.
+- Next (needs new scopes, so one bundled upgrade): a Teamwork Graph connector for decisions, Atlassian Teams and Goals, Bitbucket pull-request checks, an opt-in AI second opinion and review-by reminders.

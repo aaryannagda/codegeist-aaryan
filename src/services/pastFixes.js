@@ -56,13 +56,18 @@ export function pastFixQueries(issue, { bugTypes = ['Bug'], lookbackDays = 730 }
   return queries;
 }
 
-const safeSearch = (jql, max, asUser) =>
-  jql
-    ? searchIssues(jql, max, { fields: DETAIL_FIELDS, asUser }).catch((e) => {
-        console.warn('past-fix search failed', e.message);
-        return [];
-      })
-    : Promise.resolve([]);
+async function safeSearch(jql, max, asUser, fallbackJql) {
+  if (!jql) return [];
+  try {
+    return await searchIssues(jql, max, { fields: DETAIL_FIELDS, asUser });
+  } catch (e) {
+    // a configured issue type this site does not have makes Jira reject the whole query (400):
+    // search again with the bug's own type, which always exists
+    if (e.status === 400 && fallbackJql && fallbackJql !== jql) return safeSearch(fallbackJql, max, asUser, null);
+    console.warn('past-fix search failed', e.message);
+    return [];
+  }
+}
 
 /**
  * Search, score and rank. Returns keys and scores only.
@@ -72,7 +77,8 @@ const safeSearch = (jql, max, asUser) =>
 export async function computePastFixes(issue, { asUser = false, settings, now = Date.now() } = {}) {
   const s = settings || (await getSettings());
   const q = pastFixQueries(issue, { bugTypes: s.bugTypes, lookbackDays: s.pastFixLookbackDays });
-  const [a, b, c] = await Promise.all([safeSearch(q.a, 25, asUser), safeSearch(q.b, 50, asUser), safeSearch(q.c, 20, asUser)]);
+  const own = issue.issueType ? pastFixQueries(issue, { bugTypes: [], lookbackDays: s.pastFixLookbackDays }) : {};
+  const [a, b, c] = await Promise.all([safeSearch(q.a, 25, asUser, own.a), safeSearch(q.b, 50, asUser, own.b), safeSearch(q.c, 20, asUser, own.c)]);
   const pool = new Map();
   for (const i of [...a, ...b]) if (!pool.has(i.key) && pool.size < 50) pool.set(i.key, i);
   const matches = rankPastBugs(issue, [...pool.values()], { limit: 3, now, lookbackDays: s.pastFixLookbackDays });
