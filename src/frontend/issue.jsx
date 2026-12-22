@@ -133,7 +133,8 @@ function App() {
     const res = await invoke('loadSamples');
     await load(true);
     setBusy(false);
-    setNotice(`Loaded ${res?.created ?? 'the'} sample decisions and checked this issue against them.`);
+    if (res?.ok === false) setError((res.problems || ['Could not load the sample decisions']).join(' '));
+    else setNotice(`Loaded ${res?.created ?? 'the'} sample decisions and checked this issue against them.`);
   };
 
   if (error) return <SectionMessage appearance="error" title="Precedent could not check this issue"><Text>{error}</Text></SectionMessage>;

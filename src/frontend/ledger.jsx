@@ -143,8 +143,9 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
       rejected,
       rationale,
       tags,
-      reviewBy: reviewBy || undefined,
-      ...(owner ? { ownerAccountId: owner.id, owner: owner.name || initial?.owner || undefined } : {}),
+      reviewBy, // empty clears it
+      // a person picked, or taken off again; a team name that came with the decision stays as it is
+      ...(owner ? { ownerAccountId: owner.id, owner: owner.name || initial?.owner || undefined } : initial?.ownerAccountId ? { ownerAccountId: '', owner: '' } : {}),
       status: status?.value,
       // empty everywhere = applies to all work
       scope: { projectKeys: projects, components, labels: scopeLabels },
@@ -225,14 +226,11 @@ function DecisionForm({ initial, onSubmit, onCancel, submitLabel }) {
               </Stack>
             </Inline>
           </Stack>
-          {problems.length ? (
-            <SectionMessage appearance="error">
-              <Text>{problems.join(' ')}</Text>
-            </SectionMessage>
-          ) : null}
         </Stack>
       </ModalBody>
       <ModalFooter>
+        {/* next to the button: the form is taller than the window */}
+        {problems.length ? <Text color="color.text.danger">{problems.join(' ')}</Text> : null}
         <Button appearance="subtle" onClick={onCancel}>
           Cancel
         </Button>
@@ -255,9 +253,11 @@ function DecisionDetail({ id, onClose, onChanged, openDecision, canManage = true
   useEffect(() => {
     setDetail(null);
     setEditing(false);
+    setConfirmDelete(false);
     load();
   }, [id]);
 
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [problem, setProblem] = useState('');
   const act = async (fn) => {
     setBusy(true);
@@ -328,7 +328,7 @@ function DecisionDetail({ id, onClose, onChanged, openDecision, canManage = true
             {d.decidedAt ? <Text size="small" color="color.text.subtle">Decided {formatDate(d.decidedAt)}</Text> : null}
             {d.owner ? <Text size="small" color="color.text.subtle">· {d.owner}</Text> : null}
             {d.reviewBy ? (
-              <Lozenge appearance={new Date(d.reviewBy) < new Date() ? 'moved' : 'default'}>Review by {formatDate(d.reviewBy)}</Lozenge>
+              <Lozenge appearance={d.review?.state === 'overdue' ? 'moved' : 'default'}>Review by {formatDate(d.reviewBy)}</Lozenge>
             ) : null}
           </Inline>
 
@@ -449,6 +449,7 @@ function DecisionDetail({ id, onClose, onChanged, openDecision, canManage = true
       </ModalBody>
       <ModalFooter>
         {problem ? <Text color="color.text.danger">{problem}</Text> : null}
+        {confirmDelete && !problem ? <Text size="small" color="color.text.danger">Deleting removes {d.id} and its reasons for good. To retire a decision and keep its history, deprecate it instead.</Text> : null}
         {!canManage ? <Text size="small" color="color.text.subtlest">Only administrators can change decisions on this site.</Text> : null}
         <ButtonGroup>
           {canManage && d.status === 'proposed' ? (
@@ -473,9 +474,13 @@ function DecisionDetail({ id, onClose, onChanged, openDecision, canManage = true
           ) : null}
           {canManage ? (
             <Button
-              appearance="subtle"
+              appearance={confirmDelete ? 'danger' : 'subtle'}
               isDisabled={busy}
               onClick={async () => {
+                if (!confirmDelete) {
+                  setConfirmDelete(true);
+                  return;
+                }
                 setBusy(true);
                 const res = await invoke('deleteDecision', { id: d.id });
                 if (res?.ok === false) {
@@ -487,7 +492,7 @@ function DecisionDetail({ id, onClose, onChanged, openDecision, canManage = true
                 onClose();
               }}
             >
-              Delete
+              {confirmDelete ? `Delete ${d.id}` : 'Delete'}
             </Button>
           ) : null}
           <Button appearance="subtle" onClick={onClose}>
@@ -572,7 +577,7 @@ function ConflictsTab({ data, reload, openDecision }) {
       {job?.status === 'done' ? (
         <SectionMessage appearance={job.conflicts ? 'warning' : 'success'}>
           <Text>
-            Checked {job.scanned} open issues: {job.conflicts ? `${job.conflicts} contradict a decision.` : 'none contradict a decision.'}
+            {job.total > job.scanned && job.scanned >= job.max ? `Checked the ${job.scanned} most recently updated of about ${job.total} open issues` : `Checked ${job.scanned} open issues`}: {job.conflicts ? `${job.conflicts} contradict a decision.` : 'none contradict a decision.'}
           </Text>
         </SectionMessage>
       ) : null}
@@ -646,6 +651,7 @@ function ConflictsTab({ data, reload, openDecision }) {
 
 const OUTCOME_TEXT = {
   reverted: 'Fix was reverted',
+  rolled_back: 'Fix deployment was rolled back',
   reopened: 'Reopened after the fix',
   regressed: 'Regression traced back',
   possible_revert: 'Possibly rolled back',
@@ -698,7 +704,7 @@ function RepeatsTab() {
             {
               key: 'note',
               content: (
-                <Text size="small" color={r.outcome === 'reverted' || r.outcome === 'reopened' ? 'color.text.danger' : 'color.text.subtle'}>
+                <Text size="small" color={['reverted', 'rolled_back', 'reopened'].includes(r.outcome) ? 'color.text.danger' : 'color.text.subtle'}>
                   {r.type === 'repeat' ? OUTCOME_TEXT[r.outcome] || 'Open the bug to check the fix' : r.to.status || ''}
                 </Text>
               ),
@@ -771,7 +777,7 @@ function DecisionsTab({ data, openDecision, onCreate }) {
               content: (
                 <Inline space="space.050" shouldWrap>
                   <StatusLozenge status={d.status} />
-                  {d.reviewBy && d.status === 'active' && new Date(d.reviewBy) < new Date() ? <Lozenge appearance="moved">Review due</Lozenge> : null}
+                  {d.review?.state === 'overdue' ? <Lozenge appearance="moved">Review due</Lozenge> : null}
                 </Inline>
               ),
             },
@@ -1034,7 +1040,7 @@ function SetupTab({ data, reload }) {
             onClick={async () => {
               setBusy('samples');
               const res = await invoke('loadSamples', {});
-              setImp({ samples: res.created });
+              setImp(res.ok === false ? { problem: (res.problems || ['Not allowed']).join(' ') } : { samples: res.created });
               await reload();
               setBusy('');
             }}
@@ -1053,21 +1059,14 @@ function SetupTab({ data, reload }) {
             <Text>{`Scanned ${importJob.job.scanned} pages: ${importJob.job.created} new and ${importJob.job.updated} updated decisions.`}</Text>
           </SectionMessage>
         ) : null}
-        {imp?.error ? (
+        {imp?.problem ? (
           <SectionMessage appearance="warning">
-            <Text>{imp.error}</Text>
+            <Text>{imp.problem}</Text>
           </SectionMessage>
         ) : null}
         {imp && imp.samples !== undefined ? (
           <SectionMessage appearance="success">
             <Text>{imp.samples ? `Added ${imp.samples} sample decisions.` : 'Sample decisions are already loaded.'}</Text>
-          </SectionMessage>
-        ) : null}
-        {imp && imp.pagesScanned !== undefined ? (
-          <SectionMessage appearance="success">
-            <Text>
-              Scanned {imp.pagesScanned} pages: {imp.created} new and {imp.updated} updated decisions from {imp.pagesWithDecisions} pages.
-            </Text>
           </SectionMessage>
         ) : null}
       </Stack>
@@ -1229,6 +1228,7 @@ function App() {
       setError(e.message || String(e));
     }
   };
+  const firstImport = useJob('startConfluenceImport', () => reload());
   useEffect(() => {
     reload();
   }, []);
@@ -1253,41 +1253,41 @@ function App() {
       ) : null}
 
       {stats.total === 0 ? (
-        <EmptyState
-          header="Your team's decisions, where the work happens"
-          description="Precedent checks Jira issues, Confluence pages, Rovo conversations and coding agents against the decisions you already made. Start by importing ADRs and /decision items from Confluence, or load a sample ledger to try it."
-          primaryAction={
-            <Button
-              appearance="primary"
-              isDisabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                await invoke('loadSamples', {});
-                await reload();
-                setBusy(false);
-              }}
-            >
-              {busy ? 'Loading…' : 'Load sample decisions'}
-            </Button>
-          }
-          secondaryAction={
-            <Button
-              isDisabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                await invoke('importConfluence', {});
-                await reload();
-                setBusy(false);
-              }}
-            >
-              Import from Confluence
-            </Button>
-          }
-        />
+        <Stack space="space.150">
+          <JobProgress job={firstImport.job} noun="pages" />
+          {firstImport.error || firstImport.job?.status === 'done' ? (
+            <SectionMessage appearance={firstImport.error ? 'warning' : 'information'}>
+              <Text>{firstImport.error || `Looked through ${firstImport.job.scanned} Confluence pages and found no decisions. Add a /decision item to a page, or load the sample decisions to try Precedent.`}</Text>
+            </SectionMessage>
+          ) : null}
+          <EmptyState
+            header="Your team's decisions, where the work happens"
+            description="Precedent checks Jira issues, Confluence pages, Rovo conversations and coding agents against the decisions you already made. Start by importing ADRs and /decision items from Confluence, or load a sample ledger to try it."
+            primaryAction={
+              <Button
+                appearance="primary"
+                isDisabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  await invoke('loadSamples', {});
+                  await reload();
+                  setBusy(false);
+                }}
+              >
+                {busy ? 'Loading…' : 'Load sample decisions'}
+              </Button>
+            }
+            secondaryAction={
+              <Button isDisabled={busy || firstImport.running} onClick={() => firstImport.start({})}>
+                {firstImport.running ? 'Importing…' : 'Import from Confluence'}
+              </Button>
+            }
+          />
+        </Stack>
       ) : (
         <Inline space="space.200" shouldWrap>
           <StatTile label="Active decisions" value={stats.active} hint={`${stats.superseded} superseded`} />
-          <StatTile label="Open conflicts" value={stats.openConflicts} hint={`${stats.checked} items checked`} />
+          <StatTile label="Open conflicts" value={stats.openConflicts} hint={`${stats.checked}${stats.checkedMore ? '+' : ''} items checked`} />
           <StatTile label="Awaiting review" value={stats.proposed} hint="proposed decisions" />
           <StatTile label="Past review date" value={stats.reviewDue} hint={stats.reviewSoon ? `${stats.reviewSoon} more due soon` : 'time to revisit'} />
         </Inline>

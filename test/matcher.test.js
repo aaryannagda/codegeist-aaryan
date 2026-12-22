@@ -314,3 +314,33 @@ describe('decision scope', () => {
     expect(check(undefined)).toBe(1);
   });
 });
+
+describe('forks are not the product they came from', () => {
+  const ledger = (chosen, rejected) => buildIndex([{ id: 'DEC-1', title: `${chosen} for new work`, status: 'active', chosen, rejected: [{ option: rejected, reason: 'licence' }], tags: [] }]);
+  it.each([
+    ['OpenSearch', 'Elasticsearch'],
+    ['MariaDB', 'MySQL'],
+  ])('%s instead of %s', (chosen, rejected) => {
+    const verdict = (text) => checkText(text, ledger(chosen, rejected), { now: NOW }).findings[0]?.verdict;
+    expect(verdict(`Migrate the product catalogue to ${chosen}`)).toBe('aligned');
+    expect(verdict(`Migrate the product catalogue to ${rejected}`)).toBe('conflict');
+  });
+});
+
+describe('long pages', () => {
+  it('checks a 200 KB page well inside a trigger’s time limit', () => {
+    const page = 'The Checkout Team will review Kafka consumers and Warehouse capacity planning documents before migration. '.repeat(2000);
+    const started = Date.now();
+    checkText(page, index, { now: NOW });
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
+});
+
+describe('review dates', () => {
+  it('a review is late the day after its date, not on it', () => {
+    const due = buildIndex([{ id: 'DEC-1', title: 'REST for partners', status: 'active', chosen: 'REST API', rejected: [{ option: 'GraphQL', reason: 'caching' }], tags: [], reviewBy: '2026-12-05' }]);
+    const late = (now) => checkText('Expose tracking over GraphQL', due, { now: new Date(now) }).findings[0].reviewDue;
+    expect(late('2026-12-05T18:00:00Z')).toBe(false);
+    expect(late('2026-12-06T01:00:00Z')).toBe(true);
+  });
+});

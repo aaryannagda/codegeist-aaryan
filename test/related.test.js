@@ -61,6 +61,11 @@ describe('related-work searches', () => {
     expect(relatedQueries(item, {}).confluence).not.toMatch(/space/);
   });
 
+  it('explains a match in words people use, not word stems', () => {
+    const o = overlapBetween({ title: 'Mobile app authentication for shoppers' }, { title: 'Mobile authentication for repeat shoppers' });
+    expect(o.reasons.at(-1)).toBe('shared words: mobile, authentication, shoppers');
+  });
+
   it('searches with the most distinctive pairs first', () => {
     expect(relatedSearchTerms(item).pairs[0]).toBe('currency conversion');
   });

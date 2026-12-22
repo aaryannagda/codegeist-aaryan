@@ -57,7 +57,7 @@ export async function onConnectionChange(request) {
     }
     if (action === 'DELETED') {
       // Atlassian removes the connection's data itself
-      await setMeta('graph', null);
+      await setMeta('graph', { connectionId: null });
       await logActivity({ type: 'graph-disconnected' });
       return { success: true, message: 'Connection deleted' };
     }
@@ -134,7 +134,7 @@ export async function syncAllDecisions({ full = false } = {}) {
   return res;
 }
 
-/** For the ledger's Setup tab. */
+/** For the ledger's Import & settings tab. */
 export async function graphStatus() {
   const conn = await graphConnection();
   return conn ? { connected: true, connectedAt: conn.connectedAt || null, lastSync: conn.lastSync || null, lastCount: conn.lastCount ?? null } : { connected: false };

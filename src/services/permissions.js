@@ -15,20 +15,30 @@ export function resetPermissionCache() {
   cache.clear();
 }
 
-/** Is this user a Jira admin or a project admin? Cached for five minutes per account. */
-export async function isAdmin(accountId) {
-  const key = accountId || 'unknown';
-  const hit = cache.get(key);
+/** The user's admin permissions, cached for five minutes per account (never for a caller we cannot name). */
+async function adminRights(accountId) {
+  const hit = accountId && cache.get(accountId);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-  let value = false;
   try {
     const perms = await myPermissions(['ADMINISTER', 'ADMINISTER_PROJECTS']);
-    value = Boolean(perms.ADMINISTER || perms.ADMINISTER_PROJECTS);
+    const value = { site: Boolean(perms.ADMINISTER), project: Boolean(perms.ADMINISTER_PROJECTS) };
+    if (accountId) cache.set(accountId, { at: Date.now(), value });
+    return value;
   } catch (e) {
     console.warn('permission check failed', e.message);
+    return { site: false, project: false };
   }
-  cache.set(key, { at: Date.now(), value });
-  return value;
+}
+
+/** Is this user a Jira admin or a project admin? They govern the ledger. */
+export async function isAdmin(accountId) {
+  const rights = await adminRights(accountId);
+  return rights.site || rights.project;
+}
+
+/** Is this user a Jira admin? Needed for what affects the whole site: AI that is billed, and the pull request key. */
+export async function isSiteAdmin(accountId) {
+  return (await adminRights(accountId)).site;
 }
 
 /**

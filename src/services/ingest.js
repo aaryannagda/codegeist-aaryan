@@ -3,7 +3,7 @@
 
 import { extractDecisionsFromPage } from '../engine/adf.js';
 import { getDecision, listDecisions, saveDecision } from '../store/index.js';
-import { findLabelledPages, findRecentPages, getPage } from './atlassian.js';
+import { findLabelledPages, getPage } from './atlassian.js';
 import { upsertFromSource } from './decisions.js';
 import { validExtractedDecisions } from '../contracts/index.ts';
 
@@ -16,9 +16,10 @@ function tagsFor(page, extracted) {
 
 /**
  * Ingest one page. Returns { pageId, title, decisions: [{id, title, created, updated}] }.
- * `page` may be passed in when the caller already fetched it.
+ * `page` may be passed in when the caller already fetched it. `restore` also brings back decisions
+ * someone deleted from the ledger: only for a person who asks for this page.
  */
-export async function ingestPage(pageId, { page: prefetched } = {}) {
+export async function ingestPage(pageId, { page: prefetched, restore = false } = {}) {
   const page = prefetched || (await getPage(pageId));
   if (!page?.doc) return { pageId, title: page?.title || '', decisions: [] };
   // the ADF boundary: only well-formed decisions reach the ledger (an item without an id gets one by position)
@@ -28,7 +29,7 @@ export async function ingestPage(pageId, { page: prefetched } = {}) {
   const results = [];
   for (const d of extracted) {
     const sourceKey = `conf:${page.id}:${d.key}`;
-    const res = await upsertFromSource(sourceKey, {
+    const input = {
       title: d.title,
       chosen: d.chosen,
       chosenAliases: d.chosenAliases,
@@ -37,10 +38,10 @@ export async function ingestPage(pageId, { page: prefetched } = {}) {
       summary: d.summary,
       status: d.status,
       tags: tagsFor(page, d),
-      owner: undefined,
+      decidedAt: page.createdAt,
       source: { type: 'confluence', key: sourceKey, pageId: page.id, pageTitle: page.title, url: page.url, kind: d.kind, ownerId: page.ownerId || page.authorId },
-      supersededByRef: d.supersededByRef,
-    });
+    };
+    const res = await upsertFromSource(sourceKey, input, { restore });
     if (res?.decision) {
       results.push({ id: res.decision.id, title: res.decision.title, created: Boolean(res.created), updated: Boolean(res.updated), ref: d.supersededByRef || d.supersedes || null });
     }
@@ -66,10 +67,10 @@ async function linkSupersession(page, extracted, results) {
   if (!self) return;
   if (adr.supersededByRef) {
     const target = findByRef(adr.supersededByRef);
-    if (target) {
+    if (target && target.id !== self.id) {
       const me = await getDecision(self.id);
-      await saveDecision({ ...me, status: 'superseded', supersededBy: target.id });
-      await saveDecision({ ...target, supersedes: me.id });
+      if (me.status !== 'superseded' || me.supersededBy !== target.id) await saveDecision({ ...me, status: 'superseded', supersededBy: target.id });
+      if (target.supersedes !== me.id) await saveDecision({ ...target, supersedes: me.id });
     }
   }
   if (adr.supersedes) {
@@ -82,20 +83,13 @@ async function linkSupersession(page, extracted, results) {
   }
 }
 
-/** Scan labelled pages (and optionally recently edited ones) and import their decisions. */
-export async function importFromConfluence({ labels, includeRecent = true, max = 40 } = {}) {
-  const seen = new Map();
-  const labelled = await findLabelledPages(labels, max).catch((e) => {
+/** Re-read the labelled decision pages (the daily catch-up for page events that never arrived). */
+export async function importLabelledPages(labels, max = 40) {
+  const targets = await findLabelledPages(labels, max).catch((e) => {
     console.warn('label search failed', e.message);
     return [];
   });
-  labelled.forEach((p) => seen.set(p.id, p));
-  if (includeRecent) {
-    const recent = await findRecentPages(60, max).catch(() => []);
-    recent.forEach((p) => seen.has(p.id) || seen.set(p.id, p));
-  }
-  const summary = { pagesScanned: 0, pagesWithDecisions: 0, created: 0, updated: 0, decisions: [] };
-  const targets = [...seen.values()].slice(0, max);
+  const summary = { pagesScanned: 0, created: 0, updated: 0 };
   // Fetch pages in parallel (the slow part), then write decisions one page at a time so
   // DEC numbers stay sequential and supersession links resolve in a stable order.
   for (let i = 0; i < targets.length; i += 8) {
@@ -108,11 +102,9 @@ export async function importFromConfluence({ labels, includeRecent = true, max =
       try {
         const res = await ingestPage(page.id, { page });
         summary.pagesScanned += 1;
-        if (res.decisions.length) summary.pagesWithDecisions += 1;
         for (const d of res.decisions) {
           if (d.created) summary.created += 1;
           if (d.updated) summary.updated += 1;
-          summary.decisions.push({ ...d, pageTitle: res.title });
         }
       } catch (e) {
         console.warn(`ingest ${page.id} failed`, e.message);

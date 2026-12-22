@@ -1,23 +1,22 @@
 // UI Kit resolvers for the Jira issue panel, the Decision Ledger page and the Confluence byline.
 
 import Resolver from '@forge/resolver';
-import { deleteDecision, getCheck, getDecision, getSettings, listChecks, listDecisions, recentActivity, saveCheck, saveDecision, saveSettings } from './store/index.js';
-import { acknowledge, checkIssue, checkPage, checkProposal, openConflicts, scanBacklog, unacknowledge } from './services/checker.js';
-import { acceptProposal, createDecision, loadSampleDecisions, supersedeDecision, updateDecision, STATUSES } from './services/decisions.js';
-import { importFromConfluence, ingestPage } from './services/ingest.js';
-import { confluenceStatus, getPage } from './services/atlassian.js';
-import { linkedPullRequests, pagePeople } from './services/graph.js';
+import { deleteDecision, getCheck, getDecision, getSettings, listChecks, listDecisions, listExpiring, listOpenChecks, recentActivity, saveCheck, saveDecision, saveSettings } from './store/index.js';
+import { activityItem, canSee, visibleItems } from './services/access.js';
+import { acknowledge, checkIssue, checkPage, checkProposal, openConflicts, unacknowledge } from './services/checker.js';
+import { acceptProposal, createDecision, inheritedFrom, loadSampleDecisions, updateDecision, STATUSES } from './services/decisions.js';
+import { ingestPage } from './services/ingest.js';
+import { approximateCount, confluenceStatus, getPage, searchConfluence, visibleIssues } from './services/atlassian.js';
+import { linkedPullRequests, pagePeople, workItemGoals } from './services/graph.js';
 import { SAMPLE_PROPOSALS } from './engine/samples.js';
 import { getAppContext } from '@forge/api';
-import { NOT_ALLOWED, isAdmin, ledgerPermissions } from './services/permissions.js';
+import { NOT_ALLOWED, isAdmin, isSiteAdmin, ledgerPermissions } from './services/permissions.js';
 import { pastFixesView } from './services/pastFixes.js';
 import { dismissRelated, linkRelated, mentionOwner, relatedWorkView } from './services/relatedWork.js';
 import { getJob, startJob } from './services/jobs.js';
-import { approximateCount, searchConfluence, visibleIssues } from './services/atlassian.js';
-import { listExpiring } from './store/index.js';
+import { VERDICT_ORDER } from './engine/matcher.js';
 import { cqlString } from './engine/signatures.js';
 import { reviewState } from './engine/reviews.js';
-import { workItemGoals } from './services/graph.js';
 import { graphStatus, syncAllDecisions } from './services/graphConnector.js';
 import { createPrCheckKey, prCheckStatus, revokePrCheckKey } from './services/prChecks.js';
 import { reviewTaskFor, reviewsDue, runReviewReminders } from './services/reminders.js';
@@ -105,7 +104,9 @@ async function peopleFor(req, decisions) {
 // ---------------------------------------------------------------- Jira issue panel
 
 resolver.define('getIssueView', async (req) => {
-  const key = req.payload?.issueKey || req.context?.extension?.issue?.key;
+  // only ever the issue the panel is on: the check reads it as the app, so a key sent by the
+  // browser must not be able to name another one
+  const key = req.context?.extension?.issue?.key;
   if (!key) return { error: 'No issue in context' };
   const [decisions, settings] = await Promise.all([listDecisions(), getSettings()]);
   const features = { bugTypes: settings.bugTypes || [], relatedTypes: settings.relatedTypes || [] };
@@ -171,19 +172,17 @@ resolver.define('dismissRelated', async (req) => {
   return dismissRelated(kind === 'page' ? 'page' : 'issue', String(id), String(otherId));
 });
 
-resolver.define('recheckIssue', async (req) => {
-  const key = req.payload?.issueKey || req.context?.extension?.issue?.key;
-  await checkIssue(key, { force: true, actor: accountOf(req) });
-  return { ok: true };
-});
+const NOT_VISIBLE = { ok: false, problems: ['You cannot open that issue or page.'] };
 
 resolver.define('acknowledgeFinding', async (req) => {
   const { kind = 'issue', id, decisionId, note } = req.payload || {};
+  if (!(await canSee(kind, id))) return NOT_VISIBLE;
   return acknowledge(kind, id, decisionId, { note, accountId: accountOf(req) });
 });
 
 resolver.define('unacknowledgeFinding', async (req) => {
   const { kind = 'issue', id, decisionId } = req.payload || {};
+  if (!(await canSee(kind, id))) return NOT_VISIBLE;
   return unacknowledge(kind, id, decisionId);
 });
 
@@ -192,13 +191,14 @@ resolver.define('proposeChange', async (req) => {
   const { decisionId, issueKey, statement, chosen, rejected, rationale } = req.payload || {};
   const old = await getDecision(decisionId);
   if (!old) return { ok: false, problems: [`No decision ${decisionId}`] };
+  if (issueKey && !(await canSee('issue', issueKey))) return NOT_VISIBLE;
   const created = await createDecision(
     {
       statement,
       chosen,
       rejected,
       rationale,
-      tags: old.tags,
+      ...inheritedFrom(old),
       status: 'proposed',
       title: chosen ? `Use ${chosen} (proposed change to ${old.id})` : undefined,
       source: { type: 'jira', issueKey, url: req.payload?.issueUrl || null },
@@ -216,18 +216,28 @@ resolver.define('proposeChange', async (req) => {
 resolver.define('getLedger', async (req) => {
   // Only the Jira ledger can be missing Confluence; on the Confluence page it is there by definition.
   const onJira = String(req?.context?.extension?.type || '').startsWith('jira:') || req?.context?.moduleKey === 'precedent-ledger';
-  const [decisions, checks, pageChecks, activity, settings, confluence] = await Promise.all([
+  const [decisions, checks, pageChecks, openChecks, recent, settings, confluence] = await Promise.all([
     listDecisions(),
     listChecks('issue'),
     listChecks('page'),
-    recentActivity(20),
+    listOpenChecks(),
+    recentActivity(40),
     getSettings(),
     onJira ? confluenceStatus() : Promise.resolve({ connected: true }),
   ]);
   const permissions = await ledgerPermissions(accountOf(req), settings);
-  const conflicts = [...checks, ...pageChecks]
-    .map((c) => ({ c, open: openConflicts(c) }))
+  // conflicts with decisions still in force, on work this person can open
+  const inForce = new Set(decisions.filter((d) => d.status === 'active' || d.status === 'proposed').map((d) => d.id));
+  const flagged = openChecks
+    .map((c) => ({ c, open: c.findings.filter((f) => inForce.has(f.decisionId)) }))
     .filter(({ open }) => open.length)
+    .sort((a, b) => String(b.c.checkedAt).localeCompare(String(a.c.checkedAt)))
+    .slice(0, 500);
+  const visible = await visibleItems([...flagged.map(({ c }) => c), ...recent.map(activityItem).filter(Boolean)]);
+  const canOpen = (x) => visible.has(`${x.kind}:${x.id}`);
+  const activity = recent.filter((a) => !activityItem(a) || canOpen(activityItem(a))).slice(0, 20);
+  const conflicts = flagged
+    .filter(({ c }) => canOpen(c))
     .map(({ c, open }) => ({
       kind: c.kind,
       id: c.id,
@@ -236,31 +246,25 @@ resolver.define('getLedger', async (req) => {
       status: c.status || '',
       done: c.statusCategory === 'done',
       checkedAt: c.checkedAt,
-      findings: open.map((f) => ({ decisionId: f.decisionId, verdict: f.verdict, explanation: f.explanation, option: f.signal?.option || null })),
+      findings: open,
     }))
-    .sort((a, b) => (a.done === b.done ? b.checkedAt.localeCompare(a.checkedAt) : a.done ? 1 : -1));
+    .sort((a, b) => Number(a.done) - Number(b.done));
 
   const perDecision = {};
-  for (const c of checks) {
-    for (const f of c.findings || []) {
-      const slot = (perDecision[f.decisionId] ||= { conflicts: 0, aligned: 0 });
-      if ((f.verdict === 'conflict' || f.verdict === 'possible') && !f.acknowledged) slot.conflicts += 1;
-      if (f.verdict === 'aligned') slot.aligned += 1;
-    }
-  }
-  const now = new Date();
+  for (const c of conflicts) if (!c.done) for (const f of c.findings) perDecision[f.decisionId] = (perDecision[f.decisionId] || 0) + 1;
   const stats = {
     total: decisions.length,
     active: decisions.filter((d) => d.status === 'active').length,
     proposed: decisions.filter((d) => d.status === 'proposed').length,
     superseded: decisions.filter((d) => d.status === 'superseded').length,
-    reviewDue: decisions.filter((d) => d.status === 'active' && d.reviewBy && new Date(d.reviewBy) < now).length,
+    reviewDue: decisions.filter((d) => reviewState(d)?.state === 'overdue').length,
     reviewSoon: decisions.filter((d) => reviewState(d, { leadDays: settings.reviewLeadDays || 14 })?.state === 'due-soon').length,
     openConflicts: conflicts.filter((c) => !c.done).length,
     checked: checks.length + pageChecks.length,
+    checkedMore: checks.length >= 2000 || pageChecks.length >= 2000, // the count stops there
   };
   return {
-    decisions: decisions.map((d) => ({ ...decisionCard(d), usage: perDecision[d.id] || { conflicts: 0, aligned: 0 } })),
+    decisions: decisions.map((d) => ({ ...decisionCard(d), usage: { conflicts: perDecision[d.id] || 0 } })),
     conflicts,
     activity,
     stats,
@@ -274,7 +278,7 @@ resolver.define('getLedger', async (req) => {
   };
 });
 
-// ---------------------------------------------------------------- v3: integrations (Setup tab)
+// ---------------------------------------------------------------- v3: integrations (Import & settings tab)
 
 resolver.define('getIntegrations', async (req) => {
   const settings = await getSettings();
@@ -287,10 +291,10 @@ resolver.define('getIntegrations', async (req) => {
   const reviews = await Promise.all(
     due.slice(0, 20).map(async (r) => ({ id: r.decision.id, title: r.decision.title, owner: r.decision.owner || null, reviewBy: r.reviewBy, state: r.state, days: r.days, task: await reviewTaskFor(r.decision).catch(() => null) }))
   );
-  return { graph, prChecks, aiUsage: usage, reviews, isAdmin: await isAdmin(accountOf(req)) };
+  return { graph, prChecks, aiUsage: usage, reviews, isAdmin: await isSiteAdmin(accountOf(req)) };
 });
 
-const adminOnly = async (req, fn) => ((await isAdmin(accountOf(req))) ? fn() : { ok: false, forbidden: true, problems: ['Only Jira administrators and project administrators can do this.'] });
+const adminOnly = async (req, fn) => ((await isSiteAdmin(accountOf(req))) ? fn() : { ok: false, forbidden: true, problems: ['Only Jira administrators can do this.'] });
 
 resolver.define('createPrCheckKey', async (req) => adminOnly(req, async () => ({ ok: true, ...(await createPrCheckKey(accountOf(req))) })));
 resolver.define('revokePrCheckKey', async (req) => adminOnly(req, async () => ({ ok: true, ...(await revokePrCheckKey(accountOf(req))) })));
@@ -301,11 +305,14 @@ resolver.define('getDecisionDetail', async (req) => {
   const d = await getDecision(req.payload?.id);
   if (!d) return { error: 'Not found' };
   const checks = [...(await listChecks('issue')), ...(await listChecks('page'))];
-  const related = checks
+  const touching = checks
     .map((c) => ({ c, f: (c.findings || []).find((f) => f.decisionId === d.id) }))
     .filter(({ f }) => f)
-    .map(({ c, f }) => ({ kind: c.kind, id: c.id, title: c.title, url: c.url, verdict: f.verdict, acknowledged: f.acknowledged || null, explanation: f.explanation }))
-    .sort((a, b) => ['conflict', 'possible', 'aligned', 'related'].indexOf(a.verdict) - ['conflict', 'possible', 'aligned', 'related'].indexOf(b.verdict));
+    .map(({ c, f }) => ({ kind: c.kind, id: c.id, title: c.title, url: c.url, verdict: f.verdict, acknowledged: f.acknowledged || null }))
+    .sort((a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict])
+    .slice(0, 100);
+  const visible = await visibleItems(touching);
+  const related = touching.filter((r) => visible.has(`${r.kind}:${r.id}`));
   const people = d.source?.pageId ? await pagePeople(cloudOf(req), d.source.pageId) : null;
   const lineage = [];
   let cursor = d;
@@ -336,8 +343,6 @@ resolver.define('acceptProposal', async (req) =>
   })
 );
 
-resolver.define('supersedeDecision', async (req) => managed(req, () => supersedeDecision(req.payload?.id, req.payload?.replacement || {}, accountOf(req))));
-
 resolver.define('checkText', async (req) => {
   const text = String(req.payload?.text || '').slice(0, 20000);
   if (!text.trim()) return { findings: [], counts: { conflict: 0, possible: 0, aligned: 0, related: 0 } };
@@ -345,14 +350,11 @@ resolver.define('checkText', async (req) => {
   return { ...res, findings: await enrichFindings(res.findings) };
 });
 
-resolver.define('scanBacklog', async (req) => scanBacklog({ jql: req.payload?.jql, max: 30, actor: accountOf(req) }));
-
-// Queued versions with progress: no 30-item cap and no 25-second limit
+// Scans and imports run on a queue, with progress: a UI resolver only has 25 seconds
 const BACKLOG_JQL = 'statusCategory != Done ORDER BY updated DESC';
 
 resolver.define('startBacklogScan', async (req) => {
-  const jql = String(req.payload?.jql || BACKLOG_JQL);
-  const job = await startJob('backlog', { jql, total: await approximateCount(jql), actor: accountOf(req) });
+  const job = await startJob('backlog', { jql: BACKLOG_JQL, total: await approximateCount(BACKLOG_JQL), actor: accountOf(req) });
   return { ok: true, job };
 });
 
@@ -366,7 +368,11 @@ resolver.define('startConfluenceImport', async (req) =>
   })
 );
 
-resolver.define('getJob', async (req) => ({ job: await getJob(req.payload?.jobId) }));
+// progress and counts only: which issues a scan flagged is for the ledger, which checks who may see them
+resolver.define('getJob', async (req) => {
+  const { conflictKeys: _found, keys: _asked, ...job } = (await getJob(req.payload?.jobId)) || {};
+  return { job: job.id ? job : null };
+});
 
 /**
  * "Repeats & overlaps": bugs fixed before and work duplicated across teams, from the stored
@@ -410,15 +416,6 @@ resolver.define('getRepeatsAndOverlaps', async () => {
   return { rows: visible };
 });
 
-resolver.define('importConfluence', async () => {
-  const settings = await getSettings();
-  try {
-    return await importFromConfluence({ labels: settings.scanLabels, includeRecent: true, max: 30 });
-  } catch (e) {
-    return { error: `Confluence import failed: ${e.message}. Is Precedent installed in Confluence on this site?` };
-  }
-});
-
 resolver.define('loadSamples', async (req) => managed(req, async () => ({ created: await loadSampleDecisions(accountOf(req)) })));
 
 const listSetting = (v, { lower = false } = {}) =>
@@ -449,9 +446,9 @@ resolver.define('saveSettings', async (req) => {
   if (typeof p.checkPages === 'boolean') patch.checkPages = p.checkPages;
   if (['strict', 'balanced', 'eager'].includes(p.sensitivity)) patch.sensitivity = p.sensitivity;
   if (p.scanLabels) patch.scanLabels = String(p.scanLabels).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  // the AI second opinion is billable: only admins switch it or change its model
-  if ((p.aiSecondOpinion !== undefined || p.aiModel !== undefined) && !(await isAdmin(accountOf(req)))) {
-    return { ok: false, problems: ['Only Jira administrators and project administrators can change the AI second opinion.'], forbidden: true };
+  // the AI second opinion is billable: only Jira administrators switch it or change its model
+  if ((p.aiSecondOpinion !== undefined || p.aiModel !== undefined) && !(await isSiteAdmin(accountOf(req)))) {
+    return { ok: false, problems: ['Only Jira administrators can change the AI second opinion.'], forbidden: true };
   }
   if (typeof p.aiSecondOpinion === 'boolean') patch.aiSecondOpinion = p.aiSecondOpinion;
   if (AI_MODELS.some((m) => m.value === p.aiModel)) patch.aiModel = p.aiModel;
@@ -473,7 +470,7 @@ resolver.define('getPageView', async (req) => {
   let check = await getCheck('page', pageId);
   if (!check || req.payload?.force || (page.version && check.version !== page.version)) {
     check = await checkPage(pageId, { page });
-    check = await saveCheck('page', pageId, { ...check, version: page.version });
+    check = await saveCheck('page', pageId, { ...check, version: page.version }, check);
   }
   const own = decisions.filter((d) => d.source?.pageId === String(pageId)).map(decisionCard);
   const settings = await getSettings();
@@ -490,7 +487,9 @@ resolver.define('getPageView', async (req) => {
 
 resolver.define('importPage', async (req) => {
   const pageId = req.payload?.pageId || req.context?.extension?.content?.id;
-  const res = await ingestPage(pageId);
+  if (!(await getPage(pageId, { asUser: true }).catch(() => null))) return { error: 'Could not read this page', decisions: [] };
+  // someone asked for this page: decisions deleted from the ledger earlier come back too
+  const res = await ingestPage(pageId, { restore: true });
   await checkPage(pageId).catch(() => null);
   return res;
 });

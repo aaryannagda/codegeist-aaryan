@@ -23,7 +23,7 @@ const REJECT_PATTERNS = [
   { re: /\b(?:not|never|won'?t|will not|do not|don'?t|shall not|must not)\s+(?:use|adopt|introduce|build on|go with|move to|migrate to|switch to)\s+(.+)/i },
   { re: /\bavoid(?:ing)?\s+(.+)/i },
   { re: /\bno more\s+(.+)/i },
-  { re: /\b(?:over|vs\.?|versus)\s+(.+)/i },
+  { re: /\b(?:over|vs\.?|versus)\s+(.+)/i, loose: true },
 ];
 
 const NEGATED_CLAUSE =
@@ -50,6 +50,9 @@ export function cleanOption(raw) {
   }
   return out.join(' ').trim();
 }
+
+// "GraphQL over HTTP", "rolled out over two weeks": how or how long, not an option that lost
+const NOT_AN_OPTION = /^(?:https?|tcp|udp|tls|ssl|ssh|the wire|(?:\S+ ){0,2}(?:days?|weeks?|months?|quarters?|years?|sprints?|releases?|time))\b/i;
 
 function splitList(raw) {
   // "Auth0, Okta or Firebase Auth" -> three options
@@ -81,7 +84,7 @@ export function parseDecisionSentence(sentence) {
   }
 
   const rejected = [];
-  for (const { re, flip } of REJECT_PATTERNS) {
+  for (const { re, flip, loose } of REJECT_PATTERNS) {
     const m = re.exec(head);
     if (!m) continue;
     if (flip) {
@@ -94,6 +97,7 @@ export function parseDecisionSentence(sentence) {
       continue;
     }
     splitList(m[1]).forEach((o) => {
+      if (loose && NOT_AN_OPTION.test(o)) return;
       if (o && o.toLowerCase() !== chosen.toLowerCase()) rejected.push({ option: o, reason: rationale });
     });
   }
@@ -142,19 +146,37 @@ export function splitAka(raw) {
   return { name: text.slice(0, m.index).replace(/[\s,(]+$/, '').trim(), aliases: [...new Set(aliases)] };
 }
 
+const OPTION_LINE = /^(.+?(?:\([^)]*\))?)\s*(:|—|–| - |\(because)\s*(.*)$/;
+
+/**
+ * The options in "one per line" or "A - reason; B - reason" text. Lines are never split further,
+ * and on a single line a piece that reads like more of the last reason stays with it, because
+ * reasons contain semicolons too ("sends device IDs to a third party; failed two reviews").
+ */
+function optionLines(text) {
+  const lines = text.split(/\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length !== 1) return lines;
+  const out = [];
+  for (const part of lines[0].split(/[;|]/).map((p) => p.trim()).filter(Boolean)) {
+    const last = out[out.length - 1];
+    const continues = last && OPTION_LINE.test(last) && !OPTION_LINE.test(part) && (/^[a-z]/.test(part) || part.split(/\s+/).length > 4);
+    if (continues) out[out.length - 1] = `${last}; ${part}`;
+    else out.push(part);
+  }
+  return out;
+}
+
 /** Parse "Option A: reason; Option B (aka B2) - reason" style input from forms and Rovo. */
 export function parseRejectedList(input) {
   if (!input) return [];
   if (Array.isArray(input)) return input.filter((r) => r && r.option);
-  return String(input)
-    .split(/\n|;|\|/)
-    .map((part) => part.trim())
-    .filter(Boolean)
+  return optionLines(String(input))
     .map((part) => {
-      const m = /^(.+?(?:\([^)]*\))?)\s*(?::|—|–| - |\(because)\s*(.*?)\)?$/.exec(part);
+      const m = OPTION_LINE.exec(part);
       const head = m ? m[1].trim() : part;
       const { name, aliases } = splitAka(head);
-      return { option: name, reason: m ? m[2].trim() : '', ...(aliases.length ? { aliases } : {}) };
+      const reason = m ? (m[2] === '(because' ? m[3].replace(/\)$/, '') : m[3]).trim() : '';
+      return { option: name, reason, ...(aliases.length ? { aliases } : {}) };
     })
     .filter((r) => r.option);
 }

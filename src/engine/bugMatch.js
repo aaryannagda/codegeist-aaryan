@@ -4,7 +4,7 @@
 // sublinear. Error signatures, when the report has any, carry their own share of the score.
 
 import { normalize } from './text.js';
-import { extractDistinctiveBigrams, twoWayOverlap, weightedProfile } from './similarity.js';
+import { extractDistinctiveBigrams, twoWayOverlap, weightedProfile, wordsByStem } from './similarity.js';
 import { extractSignatures, signatureOverlap } from './signatures.js';
 
 export const LIKELY = 0.6;
@@ -91,9 +91,14 @@ export function scorePastBug(current, candidate, { now = Date.now(), lookbackDay
   // shared exception, error code or stack frame. A shared "500" or "timeout" never suffices.
   const likely = score >= LIKELY && (text.score >= LIKELY_TEXT || (sig.strong && text.score >= 0.3));
   const reasons = [];
-  if (sig.shared.length) reasons.push(`same error: ${sig.shared.slice(0, 3).join(', ')}`);
+  // signatures are compared in lower case, and shown as the report wrote them
+  const written = new Map([...curSig.exceptions, ...curSig.codes, ...curSig.http, ...curSig.frames].map((s) => [s.toLowerCase(), s]));
+  if (sig.shared.length) reasons.push(`same error: ${sig.shared.slice(0, 3).map((s) => written.get(s) || s).join(', ')}`);
   if (text.sharedPhrases.length) reasons.push(`same wording: “${text.sharedPhrases.slice(0, 2).join('”, “')}”`);
-  else if (text.shared.length) reasons.push(`shared words: ${text.shared.slice(0, 4).join(', ')}`);
+  else if (text.shared.length) {
+    const words = wordsByStem(curText);
+    reasons.push(`shared words: ${text.shared.slice(0, 4).map((t) => words.get(t) || t).join(', ')}`);
+  }
   if (component > 0) reasons.push('same component or label');
   if (candidate.resolved) reasons.push(`fixed ${ago(candidate.resolved, now)}`);
   return {

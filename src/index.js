@@ -1,3 +1,5 @@
+// listens for decisions that stop applying, and re-checks the issues they flagged
+import './services/recheck.js';
 export { handler } from './resolvers.js';
 export { onIssueEvent, onPageEvent, dailySync, issueContextStatus } from './triggers.js';
 export { scanWorker } from './workers/scanWorker.js';

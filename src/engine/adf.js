@@ -38,7 +38,7 @@ export function adfToText(node) {
     case 'status':
       return node.attrs?.text ? ` ${node.attrs.text} ` : '';
     case 'date':
-      return node.attrs?.timestamp ? new Date(Number(node.attrs.timestamp)).toISOString().slice(0, 10) : '';
+      return Number(node.attrs?.timestamp) ? new Date(Number(node.attrs.timestamp)).toISOString().slice(0, 10) : '';
     case 'inlineCard':
     case 'blockCard':
     case 'embedCard':
@@ -166,19 +166,25 @@ function propertyTable(doc) {
   return props;
 }
 
-function optionsFromTables(nodes) {
+/** @param {boolean} [anywhere] looking through the whole page, not under an options heading */
+function optionsFromTables(nodes, anywhere = false) {
   // Options table: header row ["", "Option 1: X", "Option 2: Y"] (Atlassian template)
   for (const rows of tables(nodes)) {
     if (!rows.length) continue;
     const header = rows[0];
     const named = header.filter((c) => /^option\s*\d/i.test(c));
     if (named.length >= 2) return named.map((c) => ({ option: optionName(c), note: '' }));
-    // or first column lists options
+    // or first column lists options; outside an options section the header has to say so, or a
+    // page's properties table (Impact, Driver, Approver) would read as three rejected options
+    if (anywhere && !/^(options?|alternatives?|candidates?)\b/i.test(header[0] || '')) continue;
     const firstCol = rows.slice(1).map((r) => r[0]).filter(Boolean);
     if (firstCol.length >= 2 && firstCol.every((c) => c.length <= 60)) return firstCol.map((c) => ({ option: optionName(c), note: '' }));
   }
   return [];
 }
+
+const UNDECIDED = /^\W*$|\b(?:tbd|tbc|to be (?:decided|determined|confirmed|agreed)|pending|undecided|not (?:yet )?(?:decided|agreed)|no decision)\b/i;
+const NEGATIVE = /\b(?:no|not|none|neither|never|won['’]?t|reject(?:ed)?|without|avoid|against)\b/i;
 
 function pickChosen(decisionText, options) {
   const madr = /chosen option:?\s*["“]?([^"”,]+)["”]?/i.exec(decisionText);
@@ -225,14 +231,16 @@ export function extractDecisionsFromPage(doc, meta = {}) {
         ? items.map((i) => ({ option: optionName(i), note: optionNote(i), aliases: optionAliases(i) }))
         : optionsFromTables(optionsSec.nodes);
     }
-    if (!options.length) options = optionsFromTables(doc.content || []);
+    if (!options.length) options = optionsFromTables(doc.content || [], true);
     options = options.filter((o) => o.option);
 
     const chosen = decisionText ? pickChosen(decisionText, options) : '';
     if (decisionText || chosen) {
       const parsed = parseDecisionSentence(decisionText);
       const rationale = parsed.rationale || (/because\s+(.+)/i.exec(decisionText)?.[1] || '').replace(/[.\s]+$/, '');
-      const rejected = options
+      // "TBD" is not a decision against every option; "we will add none of these" is
+      const ruledOut = Boolean(chosen) || (!UNDECIDED.test(decisionText) && NEGATIVE.test(decisionText));
+      const rejected = (ruledOut ? options : [])
         .filter((o) => normalize(o.option) !== normalize(chosen))
         .map((o) => ({
           option: o.option,
@@ -245,8 +253,8 @@ export function extractDecisionsFromPage(doc, meta = {}) {
       }
       const rawStatus = statusSec?.text || props.status || '';
       const status = mapStatus(rawStatus) || 'active';
-      const supersededByRef = /supersed(?:ed)? by\s+([A-Za-z]*-?\d+)/i.exec(rawStatus)?.[1];
-      const supersedes = /supersedes\s+([A-Za-z]*-?\d+)/i.exec(`${rawStatus} ${decisionText} ${contextSec?.text || ''}`)?.[1];
+      const supersededByRef = /supersed(?:ed)? by\s+((?:[A-Za-z]+[\s-]*)?\d+)/i.exec(rawStatus)?.[1];
+      const supersedes = /supersedes\s+((?:[A-Za-z]+[\s-]*)?\d+)/i.exec(`${rawStatus} ${decisionText} ${contextSec?.text || ''}`)?.[1];
       results.push({
         kind: 'adr',
         key: 'adr',

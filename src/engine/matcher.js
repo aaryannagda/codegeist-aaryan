@@ -23,6 +23,7 @@ import {
 } from './text.js';
 import { closestTerm } from './fuzzy.js';
 import { categoriesOf, findCategoryMentions } from './hypernyms.js';
+import { reviewOverdue } from './reviews.js';
 
 export const VERDICT_ORDER = { conflict: 0, possible: 1, aligned: 2, related: 3 };
 
@@ -498,8 +499,11 @@ function capitalizedWords(text) {
   let m;
   while ((m = re.exec(src))) {
     const word = m[0];
-    const before = src.slice(0, m.index).replace(/[ \t"“‘'(\[*-]+$/, '');
-    const sentenceStart = !before || /[.!?:\n]$/.test(before);
+    // the last character before the word, past spaces, quotes and list marks (not the whole text
+    // again for every word: a long page has tens of thousands)
+    let i = m.index - 1;
+    while (i >= 0 && ' \t"“‘\'([*-'.includes(src[i])) i--;
+    const sentenceStart = i < 0 || '.!?:\n'.includes(src[i]);
     // "MangoDB", "RabbitMQ": inner capitals count even at the start of a sentence
     if (/[A-Z]/.test(word.slice(1)) || (/^[A-Z]/.test(word) && !sentenceStart)) out.add(word.toLowerCase());
   }
@@ -801,7 +805,7 @@ export function checkText(text, index, opts = {}) {
     if (best && best.kind === 'mentions-rejected' && verdict === 'conflict') verdict = 'possible';
     if (best && best.hit.from) best.matchedText = originalSpelling(text, best.hit.from);
 
-    const reviewDue = d.reviewBy && new Date(d.reviewBy) < now;
+    const reviewDue = reviewOverdue(d, now);
     findings.push({
       decisionId: d.id,
       decisionTitle: d.title,
@@ -825,7 +829,7 @@ export function checkText(text, index, opts = {}) {
         : null,
       matchedTags: tagHits,
       snippet: best ? snippetAround(text, [...surfaceForms(best.option), ...(best.matchedText ? [best.matchedText] : [])]) : null,
-      reviewDue: Boolean(reviewDue),
+      reviewDue,
       explanation: explain(verdict, d, best, reviewDue),
     });
   }

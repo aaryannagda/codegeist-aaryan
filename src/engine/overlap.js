@@ -4,7 +4,7 @@
 //   2. two-way text similarity of RELATED or more, tuned against near misses such as
 //      "currency conversion service" vs "currency display bug" (test/fixtures/overlap-pairs.json).
 
-import { pairKeys, twoWayOverlap, weightedProfile } from './similarity.js';
+import { pairKeys, twoWayOverlap, weightedProfile, wordsByStem } from './similarity.js';
 import { stem } from './text.js';
 
 export const RELATED = 0.5;
@@ -37,7 +37,8 @@ export function overlapBetween(a, b) {
   const related = sharedPairs.length > 0 && sim.score >= RELATED;
   const reasons = [];
   if (sharedPairs.length) reasons.push(`both mention “${sharedPairs.slice(0, 2).join('”, “')}”`);
-  if (sim.shared.length) reasons.push(`shared words: ${sim.shared.slice(0, 5).join(', ')}`);
+  const words = wordsByStem(`${a.title || ''}\n${a.text || ''}`);
+  if (sim.shared.length) reasons.push(`shared words: ${sim.shared.slice(0, 5).map((t) => words.get(t) || t).join(', ')}`);
   return { score: Math.round(sim.score * 100) / 100, related, sharedPairs, sharedTerms: sim.shared, reasons };
 }
 

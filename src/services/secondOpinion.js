@@ -25,22 +25,23 @@ function hash(s) {
 
 const timeout = (ms) => new Promise((_, reject) => setTimeout(() => reject(new Error('AI second opinion timed out')), ms));
 
-async function recordUsage(usage) {
+/** Add this check's questions to the monthly count, in one write (two questions are asked at once). */
+async function recordUsage(usages) {
   const month = new Date().toISOString().slice(0, 7);
   const prev = (await getMeta('aiUsage')) || {};
   const base = prev.month === month ? prev : { month, calls: 0, inputTokens: 0, outputTokens: 0 };
   await setMeta('aiUsage', {
     month,
-    calls: base.calls + 1,
-    inputTokens: base.inputTokens + (usage?.input_tokens || 0),
-    outputTokens: base.outputTokens + (usage?.output_tokens || 0),
+    calls: base.calls + usages.length,
+    inputTokens: base.inputTokens + usages.reduce((n, u) => n + (u?.input_tokens || 0), 0),
+    outputTokens: base.outputTokens + usages.reduce((n, u) => n + (u?.output_tokens || 0), 0),
   });
 }
 
 /** One decision, one question. Returns a validated opinion or null. */
-async function askModel(text, decision, model) {
+async function askModel(text, decision, model, usages) {
   const res = await Promise.race([chat({ model, messages: buildPrompt(text, decision), max_completion_tokens: 400 }), timeout(TIMEOUT_MS)]);
-  await recordUsage(res?.usage).catch(() => {});
+  usages.push(res?.usage);
   return validateOpinion(responseText(res), text, decision);
 }
 
@@ -59,6 +60,7 @@ export async function withSecondOpinion(text, findings, { settings }) {
   const textHash = hash(text);
   let asked = 0;
   const updated = new Map();
+  const usages = [];
   await Promise.all(
     candidates.map(async (f) => {
       const d = await getDecision(f.decisionId);
@@ -69,7 +71,7 @@ export async function withSecondOpinion(text, findings, { settings }) {
       if (opinion === undefined) {
         try {
           asked += 1;
-          opinion = await askModel(text, d, model);
+          opinion = await askModel(text, d, model, usages);
         } catch (e) {
           console.warn(`AI second opinion for ${d.id} failed`, e.message);
           return;
@@ -79,6 +81,7 @@ export async function withSecondOpinion(text, findings, { settings }) {
       if (opinion) updated.set(f.decisionId, applyOpinion(f, opinion, { model }));
     })
   );
+  if (usages.length) await recordUsage(usages).catch(() => {});
   if (!updated.size) return { findings, asked };
   const next = findings.map((f) => updated.get(f.decisionId) || f);
   next.sort((a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || b.score - a.score);

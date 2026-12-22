@@ -3,14 +3,15 @@
 import { getCheck, getExpiring, getSettings, ledgerMeta, listDecisions } from './store/index.js';
 import { checkIssue, checkPage, openConflicts } from './services/checker.js';
 import { DETAIL_FIELDS, getIssue, getPage, visibleIssues } from './services/atlassian.js';
-import { ingestPage, importFromConfluence } from './services/ingest.js';
+import { importLabelledPages, ingestPage } from './services/ingest.js';
 import { onBugCreated } from './services/pastFixes.js';
 import { findRelatedForIssue, findRelatedForPage } from './services/relatedWork.js';
 import { DID_NOT_HOLD } from './engine/reverts.js';
 import { syncAllDecisions } from './services/graphConnector.js';
 import { runReviewReminders } from './services/reminders.js';
 
-const RELEVANT_FIELDS = new Set(['summary', 'description', 'labels', 'component', 'components']);
+// what can change a verdict, and the status: closing an issue closes its conflicts
+const RELEVANT_FIELDS = new Set(['summary', 'description', 'labels', 'component', 'components', 'status']);
 const TEXT_FIELDS = new Set(['summary', 'description']);
 
 /** Is there any decision at all? (cheap: the ledger version exists once anything was saved) */
@@ -69,7 +70,7 @@ export async function onPageEvent(event) {
 export async function dailySync() {
   const settings = await getSettings();
   try {
-    const res = await importFromConfluence({ labels: settings.scanLabels, includeRecent: false, max: 40 });
+    const res = await importLabelledPages(settings.scanLabels);
     console.log(`daily sync: ${res.pagesScanned} pages, ${res.created} new, ${res.updated} updated`);
   } catch (e) {
     console.warn('daily sync skipped', e.message);
@@ -106,8 +107,10 @@ async function viewerCanSee(keys) {
 export async function issueContextStatus(payload) {
   const key = payload?.extension?.issue?.key;
   let check = key ? await getCheck('issue', key) : null;
-  if (!check && key && (await hasDecisions())) {
-    check = await checkIssue(key).catch(() => null);
+  const ledger = key ? await ledgerMeta() : null;
+  // never checked, or checked before the ledger last changed
+  if (key && (check ? ledger?.version && check.ledgerVersion !== ledger.version : await hasDecisions())) {
+    check = (await checkIssue(key).catch(() => null)) || check;
   }
   const open = openConflicts(check);
   const conflicts = open.filter((f) => f.verdict === 'conflict').length;

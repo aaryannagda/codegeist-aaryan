@@ -28,6 +28,11 @@ export function reviewState(d, { now = Date.now(), leadDays = DEFAULT_LEAD_DAYS 
   return { state, days, reviewBy: String(d.reviewBy).slice(0, 10) };
 }
 
+/** Has the review date passed? On the day itself the review is due, not late. */
+export function reviewOverdue(d, now = Date.now()) {
+  return reviewState({ reviewBy: d?.reviewBy }, { now })?.state === 'overdue';
+}
+
 /**
  * Decisions whose review is overdue or due within leadDays, most urgent first.
  * @returns {{decision: object, state: string, days: number, reviewBy: string}[]}

@@ -331,6 +331,19 @@ describe('Bitbucket companion app', () => {
     expect(unconfigured).toMatchObject({ success: true, message: expect.stringMatching(/not connected/) });
   });
 
+  it('says so when Bitbucket did not return the diff', async () => {
+    const deps = {
+      getPullRequest: async () => ({ id: 2, title: 'Update dependencies' }),
+      getDiff: async () => {
+        throw new Error('read diff failed: 555');
+      },
+      config: async () => ({ url: 'https://abc.hello.atlassian-dev.net/x1/t', key: 'prc_k' }),
+      askPrecedent: async () => ({ ok: true, conflicts: [], possible: [], markdown: null }),
+    };
+    const res = await runMergeCheck({ repository: { uuid: '{r}' }, pullrequest: { id: 2 } }, deps);
+    expect(res).toMatchObject({ success: true, message: expect.stringMatching(/dependencies were not checked/) });
+  });
+
   it('keeps storage keys valid for braced Bitbucket UUIDs, and a storage error never hides the verdict', async () => {
     // Forge KVS key rule, as reported by the API
     const KVS_KEY = /^(?!\s+$)[a-zA-Z0-9:._\s\-#]+$/;

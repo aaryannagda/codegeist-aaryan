@@ -253,8 +253,13 @@ export async function relatedWorkForText(text, { cloudId } = {}) {
   const [title, ...rest] = String(text).split(/\n|(?<=[.!?])\s/);
   const item = { kind: 'issue', title: title || String(text), text: rest.join(' ') };
   const ranked = await computeRelated(item, { asUser: true });
-  const issues = await visibleIssues(ranked.filter((m) => m.kind === 'issue').map((m) => m.key), { asUser: true });
+  const pageIds = ranked.filter((m) => m.kind === 'page').map((m) => Number(m.id)).filter(Boolean);
+  const [issues, pages] = await Promise.all([
+    visibleIssues(ranked.filter((m) => m.kind === 'issue').map((m) => m.key), { asUser: true }),
+    pageIds.length ? searchConfluence(`id in (${pageIds.join(',')})`, { max: pageIds.length, asUser: true }).catch(() => []) : [],
+  ]);
   const by = new Map(issues.map((i) => [i.key, i]));
+  const pageBy = new Map(pages.map((p) => [p.id, p]));
   const out = [];
   for (const m of ranked) {
     if (m.kind === 'issue') {
@@ -263,7 +268,8 @@ export async function relatedWorkForText(text, { cloudId } = {}) {
       const extra = await withTimeout(enrichIssue(i, { cloudId }), ENRICH_TIMEOUT_MS, {});
       out.push({ kind: 'issue', key: i.key, title: i.summary, url: i.url, status: i.status, project: i.project, score: m.score, reasons: m.reasons, ...extra });
     } else {
-      out.push({ kind: 'page', id: m.id, score: m.score, reasons: m.reasons });
+      const p = pageBy.get(m.id);
+      if (p) out.push({ kind: 'page', id: p.id, title: p.title, url: p.url, team: p.spaceName || p.spaceKey, score: m.score, reasons: m.reasons });
     }
   }
   return { matches: out };

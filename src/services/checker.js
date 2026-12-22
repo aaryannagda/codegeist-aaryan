@@ -3,8 +3,8 @@
 // the work is.
 
 import { checkText, countVerdicts } from '../engine/matcher.js';
-import { claimComment, getCheck, getDecision, getSettings, logActivity, recordCommentClaim, saveCheck } from '../store/index.js';
-import { addIssueComment, getIssue, getPage, searchIssues, updateIssueComment } from './atlassian.js';
+import { claimComment, getCheck, getDecision, getSettings, logActivity, openFindings, recordCommentClaim, releaseCommentClaim, saveCheck } from '../store/index.js';
+import { addIssueComment, getIssue, getPage, updateIssueComment } from './atlassian.js';
 import { currentIndex } from './decisions.js';
 import { decisionIdsFromPage } from './ingest.js';
 import { syncIssueProperty } from './issueProperty.js';
@@ -24,9 +24,7 @@ function applyOverrides(findings, previous) {
   return findings.map((f) => (acks[f.decisionId] ? { ...f, acknowledged: acks[f.decisionId] } : f));
 }
 
-export function openConflicts(check) {
-  return (check?.findings || []).filter((f) => (f.verdict === 'conflict' || f.verdict === 'possible') && !f.acknowledged);
-}
+export const openConflicts = openFindings;
 
 export function issueText(issue) {
   return `${issue.summary}\n${issue.description || ''}`;
@@ -57,7 +55,11 @@ export async function checkIssue(key, opts = {}) {
 
   const ai = Boolean(settings.aiSecondOpinion);
   if (!opts.force && previous && previous.textHash === textHash && previous.ledgerVersion === ledgerVersion && previous.sensitivity === settings.sensitivity && Boolean(previous.ai) === ai) {
-    return previous;
+    if (previous.status === issue.status && previous.statusCategory === issue.statusCategory) return previous;
+    // same words, new status: an issue that is done has no open conflict, and a reopened one does again
+    const moved = { ...previous, status: issue.status, statusCategory: issue.statusCategory };
+    if (settings.autoComment) await healComments(issue.key, moved);
+    return saveCheck('issue', issue.key, moved, previous);
   }
 
   const res = checkText(text, index, {
@@ -96,14 +98,16 @@ export async function checkIssue(key, opts = {}) {
 
   const fresh = openConflicts(check).filter((f) => f.verdict === 'conflict' && !check.commented.includes(f.decisionId));
   if (opts.comment && settings.autoComment && fresh.length && issue.statusCategory !== 'done') {
+    let done = fresh;
     const claimed = [];
     for (const f of fresh) {
       // claimed per issue *and* decision: a later edit that adds a second conflict still gets its comment
       if (await claimComment(issue.id || issue.key, f.decisionId, f.verdict)) claimed.push(f);
     }
     if (claimed.length) {
+      let posted = null;
       try {
-        const posted = await addIssueComment(issue.key, await conflictCommentAdf(claimed));
+        posted = await addIssueComment(issue.key, await conflictCommentAdf(claimed));
         const commentId = posted?.id ? String(posted.id) : null;
         for (const f of claimed) {
           if (!commentId) continue;
@@ -112,16 +116,23 @@ export async function checkIssue(key, opts = {}) {
         }
       } catch (e) {
         console.warn(`could not comment on ${issue.key}`, e.message);
+        if (!posted) {
+          // give the claims back, so the next check of this issue tries again
+          for (const f of claimed) await releaseCommentClaim(issue.id || issue.key, f.decisionId).catch(() => {});
+          done = fresh.filter((f) => !claimed.includes(f));
+        }
       }
     }
     // either we commented or a concurrent invocation did
-    check.commented = [...check.commented, ...fresh.map((f) => f.decisionId)];
+    check.commented = [...check.commented, ...done.map((f) => f.decisionId)];
   }
   if (settings.autoComment) await healComments(issue.key, check);
-  await saveCheck('issue', issue.key, check);
+  await saveCheck('issue', issue.key, check, previous);
   await syncIssueProperty(issue, check, settings);
-  if (fresh.length) {
-    await logActivity({ type: 'conflict-found', target: issue.key, title: issue.summary, decisions: fresh.map((f) => f.decisionId), by: opts.actor || null });
+  // scans and re-checks see the same conflict again: the activity feed hears about it once
+  const news = fresh.filter((f) => !(previous?.findings || []).some((p) => p.decisionId === f.decisionId && p.verdict === 'conflict'));
+  if (news.length) {
+    await logActivity({ type: 'conflict-found', target: issue.key, title: issue.summary, decisions: news.map((f) => f.decisionId), by: opts.actor || null });
   }
   return check;
 }
@@ -129,11 +140,14 @@ export async function checkIssue(key, opts = {}) {
 // ---------------------------------------------------------------- self-healing comments
 
 /** Why a commented conflict no longer stands, in a few words. */
-function resolutionOf(check, decisionId) {
+async function resolutionOf(check, decisionId) {
   const f = (check.findings || []).find((x) => x.decisionId === decisionId);
   if (f?.acknowledged) return `marked as an intentional exception${f.acknowledged.note ? `: “${String(f.acknowledged.note).slice(0, 140)}”` : ''}`;
   if (f?.verdict === 'aligned') return `the issue now follows ${decisionId}`;
   if (check.statusCategory === 'done') return 'the issue is done';
+  const d = await getDecision(decisionId);
+  if (d?.status === 'superseded' && d.supersededBy) return `${decisionId} was replaced by ${d.supersededBy}`;
+  if (!d || d.status === 'superseded' || d.status === 'deprecated') return `${decisionId} is no longer in force`;
   return `the issue no longer contradicts ${decisionId}`;
 }
 
@@ -159,7 +173,7 @@ export async function healComments(issueKey, check) {
   for (const [commentId, items] of byComment) {
     if (!items.some((i) => i.state !== i.was)) continue;
     const stillOpen = items.filter((i) => i.state === 'open').map((i) => open.get(i.decisionId));
-    const resolved = items.filter((i) => i.state === 'resolved').map((i) => ({ decisionId: i.decisionId, why: resolutionOf(check, i.decisionId) }));
+    const resolved = await Promise.all(items.filter((i) => i.state === 'resolved').map(async (i) => ({ decisionId: i.decisionId, why: await resolutionOf(check, i.decisionId) })));
     try {
       await updateIssueComment(issueKey, commentId, await commentStatusAdf(stillOpen, resolved));
       for (const i of items) check.comments[i.decisionId] = { commentId, state: i.state };
@@ -193,7 +207,7 @@ export async function checkPage(pageId, opts = {}) {
     ownDecisions: ownIds,
     acknowledged: previous?.acknowledged || {},
   };
-  await saveCheck('page', page.id, check);
+  await saveCheck('page', page.id, check, previous);
   const newConflicts = openConflicts(check).filter((f) => f.verdict === 'conflict' && !(previous?.findings || []).some((p) => p.decisionId === f.decisionId));
   if (newConflicts.length) {
     await logActivity({ type: 'conflict-found', target: `page:${page.id}`, title: page.title, decisions: newConflicts.map((f) => f.decisionId) });
@@ -210,7 +224,7 @@ export async function acknowledge(kind, id, decisionId, { note = '', accountId =
   const next = { ...check, acknowledged, findings, counts: countVerdicts(findings.filter((f) => !f.acknowledged)) };
   const settings = await getSettings();
   if (kind === 'issue' && settings.autoComment) await healComments(id, next);
-  await saveCheck(kind, id, next);
+  await saveCheck(kind, id, next, check);
   if (kind === 'issue') await syncIssueProperty({ id: next.issueId, key: id }, next, settings);
   await logActivity({ type: 'acknowledged', target: kind === 'issue' ? id : `page:${id}`, decisionId, note: String(note).slice(0, 140), by: accountId });
   return next;
@@ -229,31 +243,9 @@ export async function unacknowledge(kind, id, decisionId) {
   const next = { ...check, acknowledged, findings, counts: countVerdicts(findings.filter((f) => !f.acknowledged)) };
   const settings = await getSettings();
   if (kind === 'issue' && settings.autoComment) await healComments(id, next);
-  await saveCheck(kind, id, next);
+  await saveCheck(kind, id, next, check);
   if (kind === 'issue') await syncIssueProperty({ id: next.issueId, key: id }, next, settings);
   return next;
-}
-
-/** Re-check open work in bulk (ledger "Scan backlog"). */
-export async function scanBacklog({ jql, max = 30, actor } = {}) {
-  // UI resolvers have a fixed 25 s budget: fetch once, then check in parallel batches.
-  const query = jql || 'statusCategory != Done ORDER BY updated DESC';
-  const issues = await searchIssues(query, max);
-  await currentIndex(); // warm the matcher index once for every batch
-  const results = [];
-  for (let i = 0; i < issues.length; i += 10) {
-    const batch = issues.slice(i, i + 10);
-    const checks = await Promise.all(batch.map((issue) => checkIssue(issue.key, { issue, comment: false, actor }).catch((e) => ({ error: e.message, id: issue.key }))));
-    results.push(...checks);
-  }
-  const withConflicts = results.filter((c) => !c.error && openConflicts(c).some((f) => f.verdict === 'conflict'));
-  await logActivity({ type: 'backlog-scanned', count: results.length, conflicts: withConflicts.length, by: actor || null });
-  return {
-    scanned: results.length,
-    conflicts: withConflicts.length,
-    issues: withConflicts.map((c) => ({ key: c.id, title: c.title, url: c.url, decisions: openConflicts(c).map((f) => f.decisionId) })),
-    errors: results.filter((c) => c.error).length,
-  };
 }
 
 // ---------------------------------------------------------------- comment

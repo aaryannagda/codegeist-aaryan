@@ -1,6 +1,6 @@
-// Text similarity for Precedent: BM25 scoring, distinctive terms and distinctive phrases.
-// Used by the decision matcher (topic relevance), "Fixed before?" (past bugs) and
-// "Related work" (overlapping epics and pages). Pure and dependency-free, like all of src/engine.
+// Text similarity for "Fixed before?" (past bugs) and "Related work" (overlapping epics and
+// pages): distinctive terms, distinctive phrases and two-way overlap. Pure and dependency-free,
+// like all of src/engine.
 
 import { BOUNDARY, STOPWORDS, stem, tokenize } from './text.js';
 
@@ -30,6 +30,13 @@ const isTermToken = (t) => t && t !== BOUNDARY && t.length > 1 && !STOPWORDS.has
  */
 export function terms(text) {
   return tokenize(text).filter(isTermToken).map(stem);
+}
+
+/** The word a text uses for each of its stems, for showing matches: "authentica" -> "authentication". */
+export function wordsByStem(text) {
+  const out = new Map();
+  for (const t of tokenize(text)) if (isTermToken(t) && !out.has(stem(t))) out.set(stem(t), t);
+  return out;
 }
 
 /**
@@ -92,66 +99,6 @@ export function extractDistinctiveBigrams(text, { limit = 6 } = {}) {
     .sort((x, y) => y.tf - x.tf || x.first - y.first)
     .slice(0, limit)
     .map(({ phrase, key }) => ({ phrase, key }));
-}
-
-/** Stemmed bigram keys of a text, for overlap tests. */
-export function bigramKeys(text) {
-  return new Set(extractDistinctiveBigrams(text, { limit: 1000 }).map((b) => b.key));
-}
-
-/**
- * Corpus statistics for BM25.
- * @param {string[][]} docs term lists
- */
-export function bm25Stats(docs) {
-  const df = new Map();
-  let total = 0;
-  for (const doc of docs) {
-    total += doc.length;
-    for (const t of new Set(doc)) df.set(t, (df.get(t) || 0) + 1);
-  }
-  const n = docs.length;
-  return { n, avgdl: n ? total / n : 0, df };
-}
-
-/** BM25 IDF (the +1 variant, never negative). */
-export function bm25Idf(term, stats) {
-  const df = stats.df.get(term) || 0;
-  return Math.log(1 + (stats.n - df + 0.5) / (df + 0.5));
-}
-
-/**
- * Okapi BM25 of a document for a query.
- * @param {string[]} queryTerms
- * @param {string[]} docTerms
- * @param {{n: number, avgdl: number, df: Map<string, number>}} stats
- * @param {{k1?: number, b?: number, idf?: (t: string) => number}} [opts] idf overrides the corpus IDF
- */
-export function scoreBM25(queryTerms, docTerms, stats, { k1 = 1.2, b = 0.75, idf } = {}) {
-  if (!queryTerms.length || !docTerms.length) return 0;
-  const tf = new Map();
-  for (const t of docTerms) tf.set(t, (tf.get(t) || 0) + 1);
-  const avgdl = stats.avgdl || docTerms.length;
-  const norm = k1 * (1 - b + (b * docTerms.length) / avgdl);
-  let score = 0;
-  for (const q of new Set(queryTerms)) {
-    const f = tf.get(q);
-    if (!f) continue;
-    const w = idf ? idf(q) : bm25Idf(q, stats);
-    score += (w * (f * (k1 + 1))) / (f + norm);
-  }
-  return score;
-}
-
-/**
- * BM25 of b for a's terms, divided by what a would score against itself: about 1 when b covers
- * everything distinctive in a, about 0 when it covers nothing. Length-normalised on b, so a long
- * page does not look relevant just because it uses many words.
- */
-export function bm25Similarity(aTerms, bTerms, stats, opts = {}) {
-  const self = scoreBM25(aTerms, aTerms, { ...stats, avgdl: stats.avgdl || aTerms.length }, opts);
-  if (!self) return 0;
-  return Math.min(1, scoreBM25(aTerms, bTerms, stats, opts) / self);
 }
 
 /**

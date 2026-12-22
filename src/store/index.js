@@ -3,11 +3,15 @@
 //
 //   decision:<DEC-n>          decision record
 //   seq:<n>                   DEC number slot, claimed with FAIL_IF_EXISTS so two creates never share a number
-//   source:<sourceKey>        DEC-n for an ingested source (Confluence page/ADR/decision item)
+//   source:<sourceKey>        DEC-n for an ingested source (Confluence page/ADR/decision item), or
+//                             {deletedAt} once someone deleted that decision from the ledger
 //   meta:ledger               {version, updatedAt}: a new version on every ledger change
 //   idx:matcher[:<n>]         compact index of the decisions in force, sharded past 180 KiB
 //   check:issue:<KEY>         last check result for a Jira issue (with textHash + ledgerVersion)
 //   check:page:<id>           last check result for a Confluence page
+//   open:<kind>:<id>          the open conflicts of one checked item, so listing them never means
+//                             reading every check
+//   meta:openIndex            set once open:* has been built from checks made before it existed
 //   claim:<issueId>:<DEC-n>   one bot comment per issue and decision: {commentId, verdict, claimedAt}
 //   fixes:<KEY>               "Fixed before?" matches for a bug (keys and scores only, 14-day TTL)
 //   overlap:<kind>:<id>       "Related work" matches (keys and scores only, 7-day TTL)
@@ -164,15 +168,19 @@ export async function deleteDecision(id) {
   const d = await getDecision(id);
   if (!d) return false;
   const tx = kvs.transact().delete(`decision:${d.id}`);
-  if (d.source?.key) tx.delete(`source:${d.source.key}`);
+  // a page keeps its decision's place, so the next page edit or daily sync does not bring it back
+  if (d.source?.key && d.source.type === 'confluence') tx.set(`source:${d.source.key}`, { deletedAt: new Date().toISOString() });
+  else if (d.source?.key) tx.delete(`source:${d.source.key}`);
   tx.set('meta:ledger', { version: newVersion(), updatedAt: new Date().toISOString() });
   await tx.execute();
   await notifyLedger([], [d.id]);
   return true;
 }
 
-export async function decisionIdForSource(sourceKey) {
-  return (await kvs.get(`source:${sourceKey}`)) || null;
+/** @returns {Promise<{id: string|null, deleted: boolean}>} */
+export async function decisionForSource(sourceKey) {
+  const v = await kvs.get(`source:${sourceKey}`);
+  return { id: typeof v === 'string' ? v : null, deleted: Boolean(v && typeof v === 'object' && v.deletedAt) };
 }
 
 // ---------------------------------------------------------------- ledger version and matcher index
@@ -270,14 +278,46 @@ export async function getCheck(kind, id) {
   return (await kvs.get(`check:${kind}:${id}`)) || null;
 }
 
-export async function saveCheck(kind, id, check) {
+/** The findings that still need someone's attention. */
+export function openFindings(check) {
+  return (check?.findings || []).filter((f) => (f.verdict === 'conflict' || f.verdict === 'possible') && !f.acknowledged);
+}
+
+const openRow = (kind, id, check) =>
+  stripUndefined({
+    kind,
+    id,
+    title: check.title,
+    url: check.url,
+    project: check.project,
+    status: check.status,
+    statusCategory: check.statusCategory,
+    checkedAt: check.checkedAt,
+    findings: openFindings(check).map((f) => ({ decisionId: f.decisionId, verdict: f.verdict, explanation: f.explanation, option: f.signal?.option || null })),
+  });
+
+/** @param {object} [previous] the check this one replaces */
+export async function saveCheck(kind, id, check, previous = null) {
   await kvs.set(`check:${kind}:${id}`, stripUndefined(check));
+  if (openFindings(check).length) await kvs.set(`open:${kind}:${id}`, openRow(kind, id, check));
+  else if (openFindings(previous).length) await kvs.delete(`open:${kind}:${id}`);
   return check;
 }
 
-export async function listChecks(kind) {
-  const rows = await listByPrefix(`check:${kind}:`);
+export async function listChecks(kind, max = 2000) {
+  const rows = await listByPrefix(`check:${kind}:`, max);
   return rows.map((r) => r.value);
+}
+
+/** Every checked issue and page with an open conflict. */
+export async function listOpenChecks() {
+  if (!(await kvs.get('meta:openIndex'))) {
+    for (const kind of ['issue', 'page']) {
+      for (const c of await listChecks(kind, 10000)) if (openFindings(c).length) await kvs.set(`open:${kind}:${c.id}`, openRow(kind, c.id, c));
+    }
+    await kvs.set('meta:openIndex', { builtAt: new Date().toISOString() });
+  }
+  return (await listByPrefix('open:', 5000)).map((r) => r.value);
 }
 
 /**
@@ -304,9 +344,9 @@ export async function recordCommentClaim(issueId, decisionId, data) {
   await kvs.set(key, stripUndefined({ ...(typeof prev === 'object' ? prev : {}), ...data }));
 }
 
-export async function getCommentClaim(issueId, decisionId) {
-  const v = await kvs.get(`claim:${issueId}:${decisionId}`);
-  return v && typeof v === 'object' ? v : null;
+/** Give a claim back after the comment could not be posted, so a later check tries again. */
+export async function releaseCommentClaim(issueId, decisionId) {
+  await kvs.delete(`claim:${issueId}:${decisionId}`);
 }
 
 // ---------------------------------------------------------------- settings / meta

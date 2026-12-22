@@ -20,7 +20,7 @@ export const CATEGORIES = {
   },
   'relational database': {
     phrases: ['relational database', 'sql database', 'rdbms'],
-    members: ['postgresql', 'mysql', 'sql server', 'oracle database', 'aurora', 'cockroachdb', 'sqlite', 'yugabytedb', 'planetscale'],
+    members: ['postgresql', 'mysql', 'mariadb', 'sql server', 'oracle database', 'aurora', 'cockroachdb', 'sqlite', 'yugabytedb', 'planetscale'],
   },
   'key-value store': {
     phrases: ['key value store', 'key value database', 'kv store'],
@@ -32,7 +32,7 @@ export const CATEGORIES = {
   },
   'search engine': {
     phrases: ['search engine', 'full text search', 'search index', 'search cluster'],
-    members: ['elasticsearch', 'solr', 'algolia', 'meilisearch', 'typesense', 'vespa'],
+    members: ['elasticsearch', 'opensearch', 'solr', 'algolia', 'meilisearch', 'typesense', 'vespa'],
   },
   'graph database': {
     phrases: ['graph database', 'graph db'],

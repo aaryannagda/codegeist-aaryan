@@ -135,11 +135,6 @@ export async function approximateCount(jql) {
   }
 }
 
-/** Search as the signed-in user, so only issues they can see come back. */
-export function searchIssuesAsUser(jql, max = 50, fields = DETAIL_FIELDS) {
-  return searchIssues(jql, max, { fields, asUser: true });
-}
-
 /** The issues among `keys` that the viewer can open, in one JQL call. */
 export async function visibleIssues(keys, { asUser = true, fields = DETAIL_FIELDS } = {}) {
   const clean = [...new Set((keys || []).filter((k) => /^[A-Z][A-Z0-9_]+-\d+$/.test(k)))];
@@ -215,13 +210,19 @@ export async function updateIssueComment(key, commentId, adfBody) {
 
 /** Status transitions of an issue, oldest first: [{at, from, to, fromId, toId}]. */
 export async function getIssueChangelog(key, { asUser = false } = {}) {
-  const res = await json(await requester(asUser).requestJira(route`/rest/api/3/issue/${key}/changelog?maxResults=100`), `changelog ${key}`);
   const out = [];
-  for (const h of res.values || []) {
-    for (const item of h.items || []) {
-      if (item.field !== 'status') continue;
-      out.push({ at: h.created, from: item.fromString, to: item.toString, fromId: item.from, toId: item.to });
+  // oldest first, 100 a page: a late reopening is on the last page of a busy issue
+  for (let startAt = 0, more = true; more && startAt < 1000; ) {
+    const res = await json(await requester(asUser).requestJira(route`/rest/api/3/issue/${key}/changelog?maxResults=100&startAt=${startAt}`), `changelog ${key}`);
+    const values = res.values || [];
+    for (const h of values) {
+      for (const item of h.items || []) {
+        if (item.field !== 'status') continue;
+        out.push({ at: h.created, from: item.fromString, to: item.toString, fromId: item.from, toId: item.to });
+      }
     }
+    startAt += values.length;
+    more = values.length > 0 && res.isLast === false;
   }
   return out.sort((a, b) => String(a.at).localeCompare(String(b.at)));
 }
@@ -298,6 +299,7 @@ export async function getPage(id, { asUser = false } = {}) {
     spaceId: page.spaceId,
     status: page.status,
     version: page.version?.number,
+    createdAt: page.createdAt,
     authorId: page.authorId,
     ownerId: page.ownerId,
     labels,
@@ -314,25 +316,6 @@ export async function findLabelledPages(labels, max = 50) {
   const params = new URLSearchParams({ cql, limit: String(Math.min(max, 50)) });
   const res = await json(await api.asApp().requestConfluence(route`/wiki/rest/api/content/search?${params}`), 'CQL search');
   return (res.results || []).map((r) => ({ id: String(r.id), title: r.title }));
-}
-
-/**
- * Pages matching a CQL query, with space and last-modified details.
- * @returns {Promise<{id: string, title: string, spaceKey: string, spaceName: string, url: string, lastModified: string, excerpt: string}[]>}
- */
-export async function searchPages(cql, { max = 25, asUser = false } = {}) {
-  const params = new URLSearchParams({ cql, limit: String(Math.min(max, 50)), expand: 'space,version,history' });
-  const res = await json(await requester(asUser).requestConfluence(route`/wiki/rest/api/content/search?${params}`), 'CQL search');
-  const base = res._links?.base || `${(await siteBaseUrl()).replace(/\/$/, '')}/wiki`;
-  return (res.results || []).map((r) => ({
-    id: String(r.id),
-    title: r.title || '',
-    spaceKey: r.space?.key || '',
-    spaceName: r.space?.name || '',
-    url: r._links?.webui ? `${base}${r._links.webui}` : '',
-    lastModified: r.version?.when || r.history?.lastUpdated?.when || '',
-    authorId: r.history?.createdBy?.accountId || null,
-  }));
 }
 
 /**
@@ -377,14 +360,6 @@ export async function searchPagesPage(cql, { limit = 25, cursor = null } = {}) {
   const res = await json(await api.asApp().requestConfluence(route`/wiki/rest/api/content/search?${params}`), 'CQL search');
   const next = res._links?.next ? new URLSearchParams(String(res._links.next).split('?')[1] || '').get('cursor') : null;
   return { pages: (res.results || []).map((r) => ({ id: String(r.id), title: r.title })), cursor: next };
-}
-
-/** Pages containing inline decisions created recently (the editor's /decision items). */
-export async function findRecentPages(days = 90, max = 50) {
-  const cql = `type = page AND lastmodified >= now("-${Number(days) || 90}d") ORDER BY lastmodified DESC`;
-  const params = new URLSearchParams({ cql, limit: String(Math.min(max, 50)) });
-  const res = await json(await api.asApp().requestConfluence(route`/wiki/rest/api/content/search?${params}`), 'CQL search');
-  return (res.results || []).map((r) => ({ id: String(r.id), title: r.title }));
 }
 
 // ---------------------------------------------------------------- Confluence connection

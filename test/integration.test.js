@@ -126,6 +126,7 @@ const changelogs = new Map();
 const hiddenFromUser = new Set();
 const prsByIssueId = new Map();
 let twgFails = false;
+let failCommentOnce = false;
 const createdLinks = [];
 const issueProperties = new Map();
 const propertyWrites = [];
@@ -208,7 +209,13 @@ async function jira(path, opts = {}, asUser = false) {
     return emptyResponse(201);
   }
   let cl = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/changelog/.exec(path);
-  if (cl) return response({ values: changelogs.get(cl[1]) || [] });
+  if (cl) {
+    // like Jira: oldest first, at most 100 a page
+    const all = changelogs.get(cl[1]) || [];
+    const at = Number(new URLSearchParams(path.split('?')[1]).get('startAt') || 0);
+    const values = all.slice(at, at + 100);
+    return response({ startAt: at, maxResults: 100, total: all.length, isLast: at + values.length >= all.length, values });
+  }
   if (path.startsWith('/rest/api/3/serverInfo')) return response({ baseUrl: 'https://example.atlassian.net' });
   if (path.startsWith('/rest/api/3/mypermissions'))
     return response({ permissions: { ADMINISTER: { havePermission: adminUser }, ADMINISTER_PROJECTS: { havePermission: false } } });
@@ -219,6 +226,10 @@ async function jira(path, opts = {}, asUser = false) {
   }
   m = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/comment/.exec(path);
   if (m) {
+    if (failCommentOnce) {
+      failCommentOnce = false;
+      return response({ errorMessages: ['Service unavailable'] }, 503);
+    }
     comments.push({ key: m[1], body: JSON.parse(opts.body).body });
     return response({ id: String(comments.length) }, 201);
   }
@@ -364,6 +375,7 @@ beforeEach(() => {
   hiddenFromUser.clear();
   prsByIssueId.clear();
   twgFails = false;
+  failCommentOnce = false;
   createdLinks.length = 0;
   searchablePages.length = 0;
   hiddenPagesFromUser.clear();
@@ -461,10 +473,11 @@ describe('Precedent service flow', () => {
     await call('loadSamples');
     addIssue('LOG-3', 'Add Mixpanel to the driver app onboarding funnel', 'Growth wants funnel analytics.', { labels: ['mobile'] });
     addIssue('LOG-4', 'Fix typo in README', 'Small fix.');
-    const res = await call('scanBacklog');
-    expect(res.scanned).toBe(2);
-    expect(res.conflicts).toBe(1);
-    expect(res.issues[0].key).toBe('LOG-3');
+    const { job } = await call('startBacklogScan');
+    await runQueue();
+    expect((await call('getJob', { jobId: job.id })).job).toMatchObject({ status: 'done', scanned: 2, conflicts: 1 });
+    expect((await call('getJob', { jobId: job.id })).job).not.toHaveProperty('conflictKeys');
+    expect((await call('getLedger')).conflicts.map((c) => c.id)).toEqual(['LOG-3']);
     expect(comments).toHaveLength(0); // scans never comment
   });
 
@@ -493,10 +506,13 @@ describe('Precedent service flow', () => {
         },
       },
     });
-    const res = await call('importConfluence');
-    expect(res.created).toBe(1);
-    const again = await call('importConfluence');
-    expect(again.created).toBe(0);
+    const importAll = async () => {
+      const { job } = await call('startConfluenceImport');
+      await runQueue();
+      return (await call('getJob', { jobId: job.id })).job;
+    };
+    expect(await importAll()).toMatchObject({ created: 1, updated: 0 });
+    expect(await importAll()).toMatchObject({ created: 0, updated: 0 });
 
     const ledger = await call('getLedger');
     const d = ledger.decisions[0];
@@ -620,8 +636,8 @@ describe('Phase 1: storage, comments and governance', () => {
     await call('loadSamples');
     const ledger = await call('getLedger');
     const kafka = ledger.decisions.find((d) => d.chosen === 'Kafka');
-    const res = await call('supersedeDecision', { id: kafka.id, replacement: { chosen: 'Redpanda', rejected: 'Kafka - ops cost', rationale: 'Kafka API without the JVM' } });
-    expect(res.ok).toBe(true);
+    const res = await mod.supersedeDecisionAction({ decisionId: kafka.id, chosen: 'Redpanda', rejected: 'Kafka - ops cost', rationale: 'Kafka API without the JVM' }, {});
+    expect(res.problems).toBeUndefined();
     const detail = await call('getDecisionDetail', { id: kafka.id });
     expect(detail.decision.status).toBe('superseded');
     expect(detail.successor.id).toBe(res.decision.id);
@@ -1025,7 +1041,7 @@ describe('Phase 5: v3 integrations', () => {
     expect((await mod.issueContextStatus({ extension: { issue: { key: 'PAY-40' } } })).status.value.label).toBe('Check decisions');
 
     // the same text and decision never pay twice
-    await call('recheckIssue', { issueKey: 'PAY-40' });
+    await call('getIssueView', { force: true }, { extension: { issue: { key: 'PAY-40' } } });
     expect(llmCalls).toHaveLength(1);
     const usage = (await call('getIntegrations')).aiUsage;
     expect(usage).toMatchObject({ calls: 1, inputTokens: 120, outputTokens: 30 });
@@ -1053,7 +1069,7 @@ describe('Phase 5: v3 integrations', () => {
     expect(value).toMatchObject({ verdict: 'conflict', conflicts: 1 });
     expect(value.decisions).toMatch(/DEC-\d+/);
     expect(value.changedAt).toBeTruthy();
-    await call('recheckIssue', { issueKey: 'MOB-50' });
+    await call('getIssueView', { force: true }, { extension: { issue: { key: 'MOB-50' } } });
     expect(propertyWrites).toHaveLength(1); // unchanged: no write
     const dec = value.decisions.split(' ')[0];
     await call('acknowledgeFinding', { kind: 'issue', id: 'MOB-50', decisionId: dec, note: 'spike only' });
@@ -1199,7 +1215,7 @@ describe('Phase 5: contracts at the boundaries', () => {
     expect(checked.findings.length).toBeGreaterThan(0);
     for (const f of checked.findings) expect(AgentFindingSchema.safeParse(f).success).toBe(true);
     addIssue('MOB-70', 'Add Firebase Auth to the driver app', 'Use Firebase Auth for driver login.');
-    await call('recheckIssue', { issueKey: 'MOB-70' });
+    await call('getIssueView', { force: true }, { extension: { issue: { key: 'MOB-70' } } });
     expect(CheckResultSchema.safeParse(store.get('check:issue:MOB-70')).error?.issues ?? []).toEqual([]);
     expect(store.get('check:issue:MOB-70').counts.conflict).toBeGreaterThan(0);
 
@@ -1231,5 +1247,256 @@ describe('Phase 5: contracts at the boundaries', () => {
     const { valid, dropped } = validExtractedDecisions([{ kind: 'adr', key: 'adr', title: 'Use Kafka', rejected: [] }, { kind: 'item', title: 42 }]);
     expect(valid).toHaveLength(1);
     expect(dropped).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------- shared helpers for the blocks below
+
+const heading = (text) => ({ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text }] });
+const para = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+const bullets = (items) => ({ type: 'bulletList', content: items.map((t) => ({ type: 'listItem', content: [para(t)] })) });
+
+function addPage(id, title, content, { labels = ['adr'], version = 1, createdAt = '2025-03-04T09:00:00.000Z' } = {}) {
+  pages.set(id, {
+    id,
+    title,
+    status: 'current',
+    createdAt,
+    version: { number: version },
+    labels: { results: labels.map((name) => ({ name })) },
+    _links: { base: 'https://example.atlassian.net/wiki', webui: `/spaces/ENG/pages/${id}` },
+    body: { atlas_doc_format: { value: JSON.stringify({ type: 'doc', version: 1, content }) } },
+  });
+}
+
+function addAdr(id, { title = 'ADR-012: Feature flag provider', status = 'Accepted', options = ['Unleash - self-hosted', 'LaunchDarkly - SaaS only'], decision = 'Chosen option: "Unleash", because flags must work on-prem.', ...rest } = {}) {
+  addPage(id, title, [heading('Status'), para(status), heading('Considered options'), bullets(options), heading('Decision'), para(decision)], rest);
+}
+
+const publish = (id) => mod.onPageEvent({ content: { id, type: 'page' } });
+const created = (key) => mod.onIssueEvent({ eventType: 'avi:jira:created:issue', issue: { key } });
+const updated = (key, ...fields) => mod.onIssueEvent({ eventType: 'avi:jira:updated:issue', issue: { key }, changelog: { items: fields.map((field) => ({ field })) } });
+const inPanel = (key) => call('getIssueView', {}, { extension: { issue: { key } } });
+
+/** Deliver every queued event to the worker. */
+async function runQueue(limit = 200) {
+  for (let i = 0; queued.length && i < limit; i++) await mod.scanWorker(queued.shift());
+}
+
+describe('Imported decisions keep what people changed in the ledger', () => {
+  const only = async () => (await call('getLedger')).decisions[0];
+
+  it('keeps the review date, scope and decided date when the page is edited', async () => {
+    addAdr('501');
+    await publish('501');
+    const d = await only();
+    expect(d.decidedAt).toBe('2025-03-04'); // when the page was written, not when it was imported
+    await call('updateDecision', { id: d.id, patch: { reviewBy: '2027-06-30', scope: { projectKeys: 'MOB' } } });
+
+    addAdr('501', { decision: 'Chosen option: "Unleash", because flags must work on-prem and offline.', version: 2 });
+    await publish('501');
+    const after = await only();
+    expect(after.rationale).toMatch(/offline/);
+    expect(after).toMatchObject({ reviewBy: '2027-06-30', decidedAt: '2025-03-04', scope: { projectKeys: ['MOB'] } });
+  });
+
+  it('does not undo an edit, an acceptance or a deprecation when the page has not changed', async () => {
+    addAdr('502', { status: 'Proposed' });
+    await publish('502');
+    const d = await only();
+    await call('acceptProposal', { id: d.id });
+    await call('updateDecision', { id: d.id, patch: { title: 'Feature flags with Unleash' } });
+    await publish('502');
+    expect(await only()).toMatchObject({ status: 'active', title: 'Feature flags with Unleash' });
+
+    await call('updateDecision', { id: d.id, patch: { status: 'deprecated' } });
+    const version = store.get('meta:ledger').version;
+    await publish('502');
+    expect((await only()).status).toBe('deprecated');
+    expect(store.get('meta:ledger').version).toBe(version); // and nothing is re-saved for no reason
+  });
+
+  it('does not bring back a deleted decision, unless someone imports the page on purpose', async () => {
+    addAdr('503');
+    await publish('503');
+    await call('deleteDecision', { id: (await only()).id });
+    await publish('503');
+    await mod.dailySync();
+    expect((await call('getLedger')).decisions).toHaveLength(0);
+    await call('importPage', { pageId: '503' });
+    expect((await call('getLedger')).decisions).toHaveLength(1);
+  });
+
+  it('links "Superseded by ADR 14" once and then leaves both decisions alone', async () => {
+    addAdr('504', { title: 'ADR-014: Flags, second attempt', options: ['Flagsmith - open source', 'Unleash - too slow'], decision: 'Chosen option: "Flagsmith", because it is faster.' });
+    await publish('504');
+    addAdr('505', { title: 'ADR-012: Feature flag provider', status: 'Superseded by ADR 14' });
+    await publish('505');
+    const old = (await call('getLedger')).decisions.find((d) => d.chosen === 'Unleash');
+    expect(old.status).toBe('superseded');
+    expect(old.supersededBy).toBeTruthy();
+    const version = store.get('meta:ledger').version;
+    await publish('505');
+    expect(store.get('meta:ledger').version).toBe(version);
+  });
+
+  it('does not record the options of a page that has not decided yet', async () => {
+    addAdr('506', { status: 'Accepted', decision: 'TBD' });
+    await publish('506');
+    expect((await call('getLedger')).decisions).toHaveLength(0);
+  });
+});
+
+describe('Nobody learns about issues they cannot open', () => {
+  async function secretConflict() {
+    await call('loadSamples');
+    addIssue('SEC-1', 'Migrate customer login to Firebase Auth', 'Secret acquisition: move the login flow to Firebase Auth.');
+    addIssue('LOG-1', 'Migrate partner login to Firebase Auth', 'Move the partner login flow to Firebase Auth.');
+    await created('SEC-1');
+    await created('LOG-1');
+    hiddenFromUser.add('SEC-1');
+  }
+
+  it('leaves them out of the ledger, its activity and a decision’s details', async () => {
+    await secretConflict();
+    const ledger = await call('getLedger');
+    expect(ledger.conflicts.map((c) => c.id)).toEqual(['LOG-1']);
+    expect(ledger.stats.openConflicts).toBe(1);
+    expect(JSON.stringify(ledger)).not.toMatch(/SEC-1/);
+    const id = ledger.conflicts[0].findings[0].decisionId;
+    expect(ledger.decisions.find((d) => d.id === id).usage.conflicts).toBe(1);
+    expect(JSON.stringify(await call('getDecisionDetail', { id }))).not.toMatch(/SEC-1/);
+  });
+
+  it('refuses to check, list or acknowledge them through Rovo, MCP or the panel', async () => {
+    await secretConflict();
+    const check = await mod.checkAgainstDecisionsAction({ issueKey: 'SEC-1' }, {});
+    expect(check.findings).toEqual([]);
+    expect(check.summary).toMatch(/SEC-1/);
+    expect(JSON.stringify(check)).not.toMatch(/acquisition|Firebase/);
+    const list = await mod.listConflictsAction({});
+    expect(list.issues.map((i) => i.issueKey)).toEqual(['LOG-1']);
+    // the panel answers for the issue it is on, whatever the request says
+    const view = await call('getIssueView', { issueKey: 'SEC-1' }, { extension: { issue: { key: 'LOG-1' } } });
+    expect(view.issueKey).toBe('LOG-1');
+    expect(await call('acknowledgeFinding', { kind: 'issue', id: 'SEC-1', decisionId: 'DEC-1', note: 'x' })).toMatchObject({ ok: false });
+    expect(store.get('check:issue:SEC-1').acknowledged).toEqual({});
+  });
+});
+
+describe('Conflicts follow the issue and the decision', () => {
+  it('closes a conflict when its issue is done, and reopens it with the issue', async () => {
+    await call('loadSamples');
+    addIssue('LOG-30', 'Migrate customer login to Firebase Auth', 'Move the login flow to Firebase Auth.');
+    await created('LOG-30');
+    expect((await call('getLedger')).stats.openConflicts).toBe(1);
+
+    addIssue('LOG-30', 'Migrate customer login to Firebase Auth', 'Move the login flow to Firebase Auth.', { done: true });
+    await updated('LOG-30', 'status');
+    const ledger = await call('getLedger');
+    expect(ledger.stats.openConflicts).toBe(0);
+    expect(ledger.decisions.every((d) => d.usage.conflicts === 0)).toBe(true);
+    expect(JSON.stringify(commentUpdates.at(-1).body)).toContain('the issue is done');
+    expect((await mod.listConflictsAction({})).issues).toEqual([]);
+
+    addIssue('LOG-30', 'Migrate customer login to Firebase Auth', 'Move the login flow to Firebase Auth.');
+    await updated('LOG-30', 'status');
+    expect((await call('getLedger')).stats.openConflicts).toBe(1);
+    expect(comments).toHaveLength(1);
+  });
+
+  it('re-checks the issues a decision flagged when it is replaced', async () => {
+    await call('loadSamples');
+    addIssue('LOG-31', 'Migrate customer login to Firebase Auth', 'Move the login flow to Firebase Auth.');
+    await created('LOG-31');
+    const id = store.get('check:issue:LOG-31').findings[0].decisionId;
+    await call('updateDecision', { id, patch: { status: 'deprecated' } });
+    expect((await call('getLedger')).stats.openConflicts).toBe(0); // at once
+    await runQueue();
+    expect(issueProperties.get(`${issues.get('LOG-31').id}:precedent`).verdict).not.toBe('conflict');
+    expect(JSON.stringify(commentUpdates.at(-1).body)).toContain('no longer in force');
+  });
+
+  it('lists every open conflict, however many issues have been checked', async () => {
+    await call('loadSamples');
+    for (let i = 0; i < 2100; i++) store.set(`check:issue:AAA-${i}`, { kind: 'issue', id: `AAA-${i}`, title: 'x', findings: [], checkedAt: '2026-12-01' });
+    addIssue('ZED-1', 'Migrate customer login to Firebase Auth', 'Move the login flow to Firebase Auth.');
+    await created('ZED-1');
+    const ledger = await call('getLedger');
+    expect(ledger.conflicts.map((c) => c.id)).toEqual(['ZED-1']);
+    expect(ledger.stats.checkedMore).toBe(true);
+    expect((await mod.listConflictsAction({})).issues.map((i) => i.issueKey)).toEqual(['ZED-1']);
+  });
+
+  it('tries the comment again after Jira refused it', async () => {
+    await call('loadSamples');
+    addIssue('LOG-32', 'Migrate customer login to Firebase Auth', 'Move the login flow to Firebase Auth.');
+    failCommentOnce = true;
+    await created('LOG-32');
+    expect(comments).toHaveLength(0);
+    addIssue('LOG-32', 'Migrate customer login to Firebase Auth now', 'Move the login flow to Firebase Auth.');
+    await updated('LOG-32', 'summary');
+    expect(comments).toHaveLength(1);
+  });
+
+  it('keeps a decision’s limits and topics when it is replaced', async () => {
+    const first = await call('createDecision', { chosen: 'Snowplow', rejected: 'Mixpanel - privacy', tags: 'analytics', scope: { projectKeys: 'MOB' } });
+    addIssue('MOB-9', 'Add Mixpanel to the onboarding funnel', 'Funnel analytics.');
+    await inPanel('MOB-9');
+    const proposal = await call('proposeChange', { decisionId: first.decision.id, issueKey: 'MOB-9', chosen: 'PostHog', rationale: 'self-hosted' });
+    const accepted = await call('acceptProposal', { id: proposal.decision.id });
+    expect(accepted.decision).toMatchObject({ tags: ['analytics'], scope: { projectKeys: ['MOB'] } });
+    const viaRovo = await mod.supersedeDecisionAction({ decisionId: accepted.decision.id, chosen: 'Matomo', rationale: 'cheaper' }, {});
+    expect((await call('getDecisionDetail', { id: viaRovo.decision.id })).decision).toMatchObject({ tags: ['analytics'], scope: { projectKeys: ['MOB'] } });
+  });
+});
+
+describe('Editing a decision', () => {
+  it('saving a sample decision unchanged does not invent rejected options', async () => {
+    await call('loadSamples');
+    const d = (await call('getLedger')).decisions.find((x) => x.rejected.some((r) => r.reason.includes(';')));
+    const lines = d.rejected.map((r) => `${r.option} - ${r.reason}`).join('\n'); // what the form sends
+    await call('updateDecision', { id: d.id, patch: { rejected: lines } });
+    expect((await call('getDecisionDetail', { id: d.id })).decision.rejected).toEqual(d.rejected);
+  });
+
+  it('can clear the review date, and says so when a date is not a date', async () => {
+    const { decision } = await call('createDecision', { chosen: 'Kafka', rejected: 'RabbitMQ - no replay', reviewBy: '2027-01-31' });
+    expect(await call('updateDecision', { id: decision.id, patch: { reviewBy: 'next spring' } })).toMatchObject({ ok: false });
+    await call('updateDecision', { id: decision.id, patch: { reviewBy: '' } });
+    expect((await call('getDecisionDetail', { id: decision.id })).decision.reviewBy).toBeNull();
+  });
+
+  it('forgets the replacement when a superseded decision is reactivated', async () => {
+    await call('loadSamples');
+    const old = (await call('getLedger')).decisions.find((d) => d.status === 'superseded');
+    await call('updateDecision', { id: old.id, patch: { status: 'active' } });
+    expect((await call('getDecisionDetail', { id: old.id })).decision).toMatchObject({ status: 'active', supersededBy: null });
+  });
+
+  it('drops a source that is not a web address, so it can never break the comment', async () => {
+    const res = await mod.recordDecisionAction({ chosen: 'Keycloak', rejected: 'Firebase Auth - no self-hosting', sourceUrl: 'the Slack thread' }, {});
+    expect(res.decision.source).toBeNull();
+  });
+});
+
+describe('Who counts as an administrator', () => {
+  it('never shares one person’s answer with callers it cannot identify', async () => {
+    await call('loadSamples');
+    await call('saveSettings', { governanceMode: 'admins-only' });
+    const asAdmin = await mod.recordDecisionAction({ chosen: 'Temporal', rejected: 'Airflow - DAGs only' }, {});
+    expect(asAdmin.decision.status).toBe('active');
+    adminUser = false;
+    const other = await mod.recordDecisionAction({ chosen: 'Camunda', rejected: 'Airflow - DAGs only' }, {});
+    expect(other.decision.status).toBe('proposed');
+  });
+});
+
+describe('Fixed before?, with a long history', () => {
+  it('finds a reopening past the first hundred changes', async () => {
+    const { getIssueChangelog } = await import('../src/services/atlassian.js');
+    const noise = Array.from({ length: 130 }, (_, i) => ({ created: `2026-01-01T00:00:${String(i % 60).padStart(2, '0')}.000Z`, items: [{ field: 'labels' }] }));
+    changelogs.set('APP-90', [...noise, { created: '2026-08-01T00:00:00.000Z', items: [{ field: 'status', from: '3', to: '4', fromString: 'Done', toString: 'Reopened' }] }]);
+    expect(await getIssueChangelog('APP-90')).toHaveLength(1);
   });
 });

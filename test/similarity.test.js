@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  bigramKeys,
-  bm25Similarity,
-  bm25Stats,
-  extractDistinctiveBigrams,
-  extractDistinctiveTerms,
-  scoreBM25,
-  terms,
-} from '../src/engine/similarity.js';
+import { extractDistinctiveBigrams, extractDistinctiveTerms, terms } from '../src/engine/similarity.js';
 import { buildIndex, checkText } from '../src/engine/matcher.js';
 import { SAMPLE_DECISIONS } from '../src/engine/samples.js';
 
@@ -26,30 +18,10 @@ describe('terms and phrases', () => {
     const phrases = extractDistinctiveBigrams('Build a currency conversion service. Conversion rates come from the ECB.').map((b) => b.phrase);
     expect(phrases).toContain('currency conversion');
     expect(phrases).not.toContain('conversion conversion');
-    expect(bigramKeys('currency conversion for invoices').has('currency conversion')).toBe(true);
   });
 });
 
-describe('BM25', () => {
-  const docs = [terms('currency conversion service for invoices'), terms('currency display bug on the invoice page'), terms('driver onboarding funnel analytics')];
-  const stats = bm25Stats(docs);
-
-  it('ranks the document that shares the rare terms first', () => {
-    const q = terms('currency conversion rates');
-    const scores = docs.map((d) => scoreBM25(q, d, stats));
-    expect(scores[0]).toBeGreaterThan(scores[1]);
-    expect(scores[2]).toBe(0);
-  });
-
-  it('normalises long documents', () => {
-    const q = terms('currency conversion');
-    const short = terms('currency conversion service');
-    const long = terms(`currency conversion service ${'shipment routing warehouse capacity planning '.repeat(20)}`);
-    const s = bm25Stats([short, long]);
-    expect(bm25Similarity(q, short, s)).toBeGreaterThan(bm25Similarity(q, long, s));
-    expect(bm25Similarity(q, q, bm25Stats([q]))).toBeCloseTo(1, 5);
-  });
-
+describe('topic relevance', () => {
   it('BM25 relevance does not grow with every extra word a long page uses', () => {
     const decisions = SAMPLE_DECISIONS.map(({ supersededByIndex, ...d }, i) => ({ ...d, id: `DEC-${i + 1}` }));
     const index = buildIndex(decisions);

@@ -60,7 +60,7 @@ function App() {
           </SmallButton>
         </Inline>
       )}
-      {imported && !imported.decisions?.length ? (
+      {imported?.error ? <Text size="small" color="color.text.danger">{imported.error}</Text> : imported && !imported.decisions?.length ? (
         <Text size="small" color="color.text.subtlest">
           None found. Add /decision items, or use headings like Status, Considered options and Decision.
         </Text>

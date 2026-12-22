@@ -4,7 +4,7 @@ import { parseDecisionSentence, parseRejectedList, splitAka, titleFor } from '..
 import { SAMPLE_DECISIONS } from '../engine/samples.js';
 import { buildIndex } from '../engine/matcher.js';
 import {
-  decisionIdForSource,
+  decisionForSource,
   getDecision,
   listDecisions,
   loadMatcherIndex,
@@ -39,6 +39,20 @@ export function normalizeScope(scope) {
   return { global: false, projectKeys, components, labels };
 }
 
+/** "2027-06-30" from a date as people and agents write it, or undefined if it is not one. */
+function isoDay(value) {
+  const s = String(value || '').trim();
+  if (!s) return undefined;
+  const t = Date.parse(/^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s);
+  return Number.isNaN(t) ? undefined : new Date(t).toISOString().slice(0, 10);
+}
+
+/** Where a decision came from. Only real web addresses are kept: Jira refuses a comment that links to anything else. */
+function cleanSource(source) {
+  if (!source) return { type: 'manual' };
+  return source.url && !/^https?:\/\/\S+$/i.test(source.url) ? { ...source, url: null } : source;
+}
+
 /**
  * Accepts loose input (from a form, Rovo, MCP or an ingested page) and returns a clean record.
  * If only free text is given, the sentence parser fills in chosen/rejected/rationale.
@@ -66,17 +80,19 @@ export function normalizeDecisionInput(input = {}) {
     owner: input.owner ? String(input.owner).trim() : undefined,
     // the Atlassian account the review task is assigned to (picked in the ledger form)
     ownerAccountId: /^[\w:-]{6,128}$/.test(String(input.ownerAccountId || '')) ? String(input.ownerAccountId) : undefined,
-    decidedAt: input.decidedAt || new Date().toISOString().slice(0, 10),
-    reviewBy: input.reviewBy || undefined,
+    decidedAt: isoDay(input.decidedAt) || new Date().toISOString().slice(0, 10),
+    reviewBy: isoDay(input.reviewBy),
     scope: normalizeScope(input.scope),
-    source: input.source || { type: 'manual' },
+    source: cleanSource(input.source),
   };
   if (!record.title) record.title = record.chosen ? `Use ${record.chosen}` : 'Untitled decision';
   return record;
 }
 
-export function validateDecision(d) {
+/** @param {object} [input] what the record was made from, for problems the clean record no longer shows */
+export function validateDecision(d, input = {}) {
   const problems = [];
+  if (input.reviewBy && !d.reviewBy) problems.push('The review date must be a date, for example 2027-06-30.');
   if (!d.chosen && !d.rejected.length) problems.push('Name the option you chose, or at least one option you rejected.');
   if (d.title.length > 200) problems.push('Title is too long (200 characters max).');
   return problems;
@@ -84,7 +100,7 @@ export function validateDecision(d) {
 
 export async function createDecision(input, actor) {
   const record = normalizeDecisionInput(input);
-  const problems = validateDecision(record);
+  const problems = validateDecision(record, input);
   if (problems.length) return { ok: false, problems };
   record.createdBy = actor || undefined;
   const saved = await saveDecision(record);
@@ -98,13 +114,24 @@ export async function updateDecision(id, patch, actor) {
   const merged = { ...existing, ...normalizeDecisionInput({ ...existing, ...patch, source: existing.source }) };
   merged.id = existing.id;
   merged.createdAt = existing.createdAt;
-  merged.supersededBy = patch.supersededBy ?? existing.supersededBy;
+  // a decision back in force was not replaced after all
+  merged.supersededBy = merged.status === 'superseded' ? patch.supersededBy ?? existing.supersededBy : undefined;
   merged.supersedes = patch.supersedes ?? existing.supersedes;
-  const problems = validateDecision(merged);
+  const problems = validateDecision(merged, patch);
   if (problems.length) return { ok: false, problems };
   const saved = await saveDecision(merged);
   await logActivity({ type: 'decision-updated', decisionId: saved.id, title: saved.title, by: actor || null });
   return { ok: true, decision: saved };
+}
+
+/** What a replacement keeps from the decision it replaces, unless it says otherwise: where it applies, its topics and who owns it. */
+export function inheritedFrom(old, input = {}) {
+  return {
+    tags: input.tags ?? old.tags,
+    scope: input.scope ?? old.scope,
+    owner: input.owner ?? old.owner,
+    ownerAccountId: input.ownerAccountId ?? old.ownerAccountId,
+  };
 }
 
 /**
@@ -114,8 +141,8 @@ export async function updateDecision(id, patch, actor) {
 export async function supersedeDecision(oldId, input, actor) {
   const old = await getDecision(oldId);
   if (!old) return { ok: false, problems: [`No decision ${oldId}`] };
-  const record = normalizeDecisionInput({ ...input, source: input.source || { type: 'manual' } });
-  const problems = validateDecision(record);
+  const record = normalizeDecisionInput({ ...input, ...inheritedFrom(old, input), source: input.source || { type: 'manual' } });
+  const problems = validateDecision(record, input);
   if (problems.length) return { ok: false, problems };
   const id = await nextDecisionId();
   const [replacement] = await saveDecisions([
@@ -143,33 +170,51 @@ export async function acceptProposal(id, actor) {
   return { ok: true, decision: saved };
 }
 
-/** Create or update a decision that came from an external source (keeps the DEC id stable). */
-export async function upsertFromSource(sourceKey, input) {
-  const existingId = await decisionIdForSource(sourceKey);
+/** Everything a source says about a decision, as one short string to compare imports by. */
+function fingerprintOf(r) {
+  const s = JSON.stringify([r.title, r.chosen, r.chosenAliases, r.rejected, r.rationale, r.summary, r.status, r.tags]);
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+  return `${(h >>> 0).toString(36)}-${s.length}`;
+}
+
+/**
+ * Create or update a decision that came from an external source (keeps the DEC id stable).
+ * The source only wins when it changed since the last import: what people did in the ledger
+ * meanwhile (edits, accepting, deprecating, deleting) otherwise stands.
+ * @param {{restore?: boolean}} [opts] restore: import it even if someone deleted it from the ledger
+ */
+export async function upsertFromSource(sourceKey, input, { restore = false } = {}) {
+  const { id: existingId, deleted } = await decisionForSource(sourceKey);
+  if (deleted && !restore) return null;
   const record = normalizeDecisionInput(input);
   if (validateDecision(record).length) return null;
-  if (existingId) {
-    const existing = await getDecision(existingId);
-    if (existing) {
-      const same = JSON.stringify([existing.title, existing.chosen, existing.chosenAliases, existing.rejected, existing.status, existing.rationale]) ===
-        JSON.stringify([record.title, record.chosen, record.chosenAliases, record.rejected, record.status, record.rationale]);
-      if (same) return { decision: existing, changed: false };
-      // keep a manual "superseded" status if the source didn't say otherwise
-      const status = existing.status === 'superseded' && record.status === 'active' ? 'superseded' : record.status;
-      // what people set in the ledger (scope, owner) survives a re-import of the page
-      const saved = await saveDecision({
-        ...existing,
-        ...record,
-        status,
-        id: existing.id,
-        createdAt: existing.createdAt,
-        supersededBy: existing.supersededBy,
-        scope: record.scope ?? existing.scope,
-        owner: record.owner ?? existing.owner,
-        ownerAccountId: record.ownerAccountId ?? existing.ownerAccountId,
-      });
-      return { decision: saved, changed: true, updated: true };
+  record.source = { ...record.source, fingerprint: fingerprintOf(record), status: record.status };
+  const existing = existingId ? await getDecision(existingId) : null;
+  if (existing) {
+    const last = existing.source?.fingerprint;
+    if (last === record.source.fingerprint) return { decision: existing, changed: false };
+    // imported before fingerprints, and still the same: note the fingerprint and change nothing else
+    const content = (r) => JSON.stringify([r.title, r.chosen, r.chosenAliases, r.rejected, r.rationale]);
+    if (!last && content(existing) === content(record)) {
+      return { decision: await saveDecision({ ...existing, source: record.source }), changed: false };
     }
+    const statusMoved = last ? existing.source.status !== record.status : existing.status === 'proposed';
+    const status = statusMoved && !(existing.status === 'superseded' && record.status === 'active') ? record.status : existing.status;
+    const saved = await saveDecision({
+      ...existing,
+      title: record.title,
+      chosen: record.chosen,
+      chosenAliases: record.chosenAliases,
+      rejected: record.rejected,
+      rationale: record.rationale,
+      summary: record.summary,
+      tags: cleanTags([...record.tags, ...(existing.tags || [])]),
+      source: record.source,
+      status,
+      supersededBy: status === 'superseded' ? existing.supersededBy : undefined,
+    });
+    return { decision: saved, changed: true, updated: true };
   }
   const saved = await saveDecision(record);
   if (record.source?.type !== 'sample') {
@@ -235,10 +280,4 @@ export async function currentIndex() {
     cachedKey = version;
   }
   return { index: cachedIndex, decisions: entries, version };
-}
-
-/** Tests only: forget the built index. */
-export function resetIndexCache() {
-  cachedIndex = null;
-  cachedKey = '';
 }

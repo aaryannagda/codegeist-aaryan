@@ -161,3 +161,34 @@ describe('also known as', () => {
     expect(f).toMatchObject({ verdict: 'conflict', signal: { kind: 'removes-chosen' } });
   });
 });
+
+describe('what is not a rejected option', () => {
+  it('ignores how and how long after "over"', () => {
+    expect(parseDecisionSentence('Use GraphQL over HTTP for the partner API').rejected).toEqual([]);
+    expect(parseDecisionSentence('Use Kafka for events, rolled out over two weeks').rejected).toEqual([]);
+    expect(parseDecisionSentence('Use Kafka over RabbitMQ for events').rejected.map((r) => r.option)).toEqual(['RabbitMQ']);
+  });
+
+  it('keeps a reason whole: one option per line, and semicolons inside a reason', () => {
+    expect(parseRejectedList('Mixpanel - sends device IDs to a third party; failed two reviews\nSegment - one more processor')).toEqual([
+      { option: 'Mixpanel', reason: 'sends device IDs to a third party; failed two reviews' },
+      { option: 'Segment', reason: 'one more processor' },
+    ]);
+    expect(parseRejectedList('Mixpanel - sends device IDs to a third party; failed two reviews; Segment - one more processor').map((r) => r.option)).toEqual(['Mixpanel', 'Segment']);
+    expect(parseRejectedList('Auth0; Okta; Cognito').map((r) => r.option)).toEqual(['Auth0', 'Okta', 'Cognito']);
+    expect(parseRejectedList('Mongo - too slow (see INC-1)')).toEqual([{ option: 'Mongo', reason: 'too slow (see INC-1)' }]);
+    expect(parseRejectedList('Mongo (because it lost writes)')).toEqual([{ option: 'Mongo', reason: 'it lost writes' }]);
+  });
+
+  it('does not read a page’s properties table as options', () => {
+    const doc = { type: 'doc', content: [table(['Status', 'Decided'], ['Impact', 'High'], ['Driver', 'Priya'], ['Approver', 'Sam']), h(2, 'Decision'), p('Use Stripe because the team knows it.')] };
+    expect(extractDecisionsFromPage(doc, { title: 'Payments', labels: ['decision'] })[0]).toMatchObject({ chosen: 'Stripe', rejected: [] });
+  });
+
+  it('tells "none of these" from "not decided yet"', () => {
+    const page = (decision) => ({ type: 'doc', content: [h(2, 'Status'), p('Accepted'), h(2, 'Considered options'), ul('Mixpanel - device IDs', 'Segment - another processor'), h(2, 'Decision'), p(decision)] });
+    const options = (decision) => extractDecisionsFromPage(page(decision), { title: 'Analytics' })[0].rejected.map((r) => r.option);
+    expect(options('We will add no third-party analytics SDK.')).toEqual(['Mixpanel', 'Segment']);
+    expect(options('To be decided at the next review.')).toEqual([]);
+  });
+});

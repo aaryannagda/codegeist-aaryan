@@ -1,4 +1,4 @@
-// Consumer of precedent-scan-queue: one batch of 25 issues (backlog scan) or 25 pages
+// Consumer of precedent-scan-queue: one batch of 25 issues (backlog scan, re-check) or 25 pages
 // (Confluence import) per invocation, then it queues the next batch one second later.
 // Rate limited by Jira or Confluence: it asks Forge to retry the same batch after Retry-After.
 
@@ -19,15 +19,15 @@ async function graphSyncBatch(job) {
   return null;
 }
 
-async function backlogBatch(job, body) {
-  const page = await searchIssuesPage(body.jql, { max: BATCH, nextPageToken: body.cursor || undefined });
+/** Check issues five at a time, without commenting. `issue` is only there when a search returned it. */
+async function checkBatch(job, items) {
   await currentIndex(); // warm the matcher once for the batch
-  for (let i = 0; i < page.issues.length; i += 5) {
+  for (let i = 0; i < items.length; i += 5) {
     const checks = await Promise.all(
-      page.issues.slice(i, i + 5).map((issue) =>
-        checkIssue(issue.key, { issue, comment: false, actor: job.startedBy }).catch((e) => {
+      items.slice(i, i + 5).map(({ key, issue }) =>
+        checkIssue(key, { issue, comment: false, actor: job.startedBy }).catch((e) => {
           if (e.status === 429) throw e;
-          return { error: e.message, id: issue.key };
+          return { error: e.message, id: key };
         })
       )
     );
@@ -39,8 +39,20 @@ async function backlogBatch(job, body) {
       }
     }
   }
-  job.scanned += page.issues.length;
+  job.scanned += items.length;
+}
+
+async function backlogBatch(job, body) {
+  const page = await searchIssuesPage(body.jql, { max: BATCH, nextPageToken: body.cursor || undefined });
+  await checkBatch(job, page.issues.map((issue) => ({ key: issue.key, issue })));
   return page.nextPageToken || null;
+}
+
+/** The issues a decision flagged before it was replaced, deprecated or deleted. */
+async function recheckBatch(job, body) {
+  const from = Number(body.cursor) || 0;
+  await checkBatch(job, (job.keys || []).slice(from, from + BATCH).map((key) => ({ key })));
+  return from + BATCH < (job.keys || []).length ? String(from + BATCH) : null;
 }
 
 async function confluenceBatch(job, body) {
@@ -63,7 +75,7 @@ async function confluenceBatch(job, body) {
 }
 
 /**
- * @param {{body: {jobId: string, kind: 'backlog'|'confluence', jql?: string, cql?: string, cursor?: string|null}, retryContext?: object}} event
+ * @param {{body: {jobId: string, kind: string, jql?: string, cql?: string, cursor?: string|null}, retryContext?: object}} event
  */
 export async function scanWorker(event) {
   const body = event?.body || event?.payload || {};
@@ -73,6 +85,7 @@ export async function scanWorker(event) {
   let next;
   try {
     if (body.kind === 'graph-sync') next = await graphSyncBatch(job);
+    else if (body.kind === 'recheck') next = await recheckBatch(job, body);
     else next = body.kind === 'confluence' ? await confluenceBatch(job, body) : await backlogBatch(job, body);
   } catch (e) {
     if (e.status === 429) {
@@ -100,5 +113,5 @@ export async function scanWorker(event) {
   await saveJob(job);
   if (job.kind === 'graph-sync') await logActivity({ type: 'graph-synced', count: job.scanned, rejected: job.errors });
   else if (job.kind === 'backlog') await logActivity({ type: 'backlog-scanned', count: job.scanned, conflicts: job.conflicts, by: job.startedBy || null });
-  else await logActivity({ type: 'confluence-imported', count: job.scanned, created: job.created, updated: job.updated, by: job.startedBy || null });
+  else if (job.kind === 'confluence') await logActivity({ type: 'confluence-imported', count: job.scanned, created: job.created, updated: job.updated, by: job.startedBy || null });
 }

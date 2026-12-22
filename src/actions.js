@@ -2,13 +2,14 @@
 // through the rovo:mcp module, external MCP clients such as Claude Code or Cursor.
 // Each returns compact JSON plus a one-line `summary` an agent can quote directly.
 
-import { getDecision, listChecks, listDecisions } from './store/index.js';
-import { checkIssue, checkProposal, openConflicts } from './services/checker.js';
-import { createDecision, searchDecisions, supersedeDecision } from './services/decisions.js';
+import { getDecision, listDecisions, listOpenChecks, saveDecision } from './store/index.js';
+import { canSee, visibleItems } from './services/access.js';
+import { getPage } from './services/atlassian.js';
+import { checkIssue, checkProposal } from './services/checker.js';
+import { createDecision, inheritedFrom, searchDecisions, supersedeDecision } from './services/decisions.js';
 import { ledgerPermissions } from './services/permissions.js';
 import { pastFixesForText, pastFixesView } from './services/pastFixes.js';
 import { relatedWorkForText, relatedWorkView } from './services/relatedWork.js';
-import { saveDecision } from './store/index.js';
 import { ingestPage } from './services/ingest.js';
 import { dueForReview, reviewState } from './engine/reviews.js';
 import { DID_NOT_HOLD } from './engine/reverts.js';
@@ -35,7 +36,7 @@ function brief(d) {
 }
 
 const REJECTED_SIDE = new Set(['adopts-rejected', 'mentions-rejected', 'avoids-rejected']);
-const reviewOverdue = (d) => Boolean(d?.reviewBy && new Date(d.reviewBy) < new Date());
+const reviewOverdue = (d) => reviewState(d)?.state === 'overdue';
 
 /** Who can explain a decision: its recorded owner, else the author of the page it came from. */
 function whoToAsk(d) {
@@ -147,6 +148,10 @@ export async function checkAgainstDecisionsAction(payload, context) {
   const issueKey = payload.issueKey || (!payload.text ? issueKeyFromContext(payload) : null);
   const byId = async () => new Map((await listDecisions()).map((d) => [d.id, d]));
   if (issueKey) {
+    // the check reads the issue as the app, so first: may this person open it?
+    if (!(await canSee('issue', String(issueKey).toUpperCase()))) {
+      return { summary: `${issueKey} does not exist, or you cannot open it.`, agentInstruction: 'SUGGEST_REVIEW_FIRST', target: issueKey, findings: [] };
+    }
     const check = await checkIssue(String(issueKey).toUpperCase(), { actor: accountOf(payload, context) });
     const decisions = await byId();
     return {
@@ -199,7 +204,7 @@ export async function supersedeDecisionAction(payload, context) {
     const old = await getDecision(payload.decisionId);
     if (!old) return { summary: `No decision ${payload.decisionId}.`, problems: [`No decision ${payload.decisionId}`] };
     const created = await createDecision(
-      { title: payload.title, statement: payload.statement, chosen: payload.chosen, rejected: payload.rejected, rationale: payload.rationale, tags: old.tags, status: 'proposed', source: { type: 'rovo' } },
+      { title: payload.title, statement: payload.statement, chosen: payload.chosen, rejected: payload.rejected, rationale: payload.rationale, ...inheritedFrom(old), status: 'proposed', source: { type: 'rovo' } },
       accountOf(payload, context)
     );
     if (!created.ok) return { summary: `Not changed: ${created.problems.join(' ')}`, problems: created.problems };
@@ -228,12 +233,18 @@ export async function supersedeDecisionAction(payload, context) {
 export async function listConflictsAction(payload) {
   const project = String(payload.project || '').toUpperCase();
   const decisionId = String(payload.decisionId || '').toUpperCase();
-  const checks = await listChecks('issue');
-  const rows = checks
-    .filter((c) => c.statusCategory !== 'done')
+  const [checks, decisions] = await Promise.all([listOpenChecks(), listDecisions()]);
+  const inForce = new Set(decisions.filter((d) => d.status === 'active' || d.status === 'proposed').map((d) => d.id));
+  const candidates = checks
+    .filter((c) => c.kind === 'issue' && c.statusCategory !== 'done')
     .filter((c) => !project || c.project === project)
-    .map((c) => ({ c, open: openConflicts(c).filter((f) => !decisionId || f.decisionId === decisionId) }))
+    .map((c) => ({ c, open: c.findings.filter((f) => inForce.has(f.decisionId) && (!decisionId || f.decisionId === decisionId)) }))
     .filter(({ open }) => open.length)
+    .slice(0, 200);
+  // only issues the person asking can open
+  const visible = await visibleItems(candidates.map(({ c }) => c));
+  const rows = candidates
+    .filter(({ c }) => visible.has(`issue:${c.id}`))
     .slice(0, 25)
     .map(({ c, open }) => ({ issueKey: c.id, title: c.title, url: c.url || null, conflicts: open.map((f) => ({ decisionId: f.decisionId, verdict: f.verdict, explanation: f.explanation })) }));
   return { summary: rows.length ? `${rows.length} open issue(s) conflict with recorded decisions.` : 'No open conflicts.', issues: rows };
@@ -242,7 +253,8 @@ export async function listConflictsAction(payload) {
 export async function importPageAction(payload) {
   const pageId = payload.pageId || pageIdFromContext(payload);
   if (!pageId) return { summary: 'Open a Confluence page or give me its page ID.', decisions: [] };
-  const res = await ingestPage(String(pageId));
+  if (!(await getPage(String(pageId), { asUser: true }).catch(() => null))) return { summary: `Page ${pageId} does not exist, or you cannot open it.`, decisions: [] };
+  const res = await ingestPage(String(pageId), { restore: true });
   return {
     summary: res.decisions.length ? `Imported ${res.decisions.length} decision(s) from “${res.title}”.` : `No decisions found on “${res.title}”. Use /decision items or an ADR layout (Status, Considered options, Decision).`,
     decisions: res.decisions,

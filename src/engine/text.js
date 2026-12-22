@@ -41,9 +41,11 @@ export const ALIASES = {
   gcp: ['google cloud platform', 'google cloud'],
   azure: ['microsoft azure'],
   graphql: ['gql', 'graph ql'],
-  elasticsearch: ['elastic search', 'opensearch', 'open search'],
+  elasticsearch: ['elastic search'],
+  opensearch: ['open search'],
   dynamodb: ['dynamo', 'dynamo db'],
-  mysql: ['my sql', 'mariadb'],
+  mysql: ['my sql'],
+  mariadb: ['maria db'],
   rabbitmq: ['rabbit mq', 'rabbit'],
   kafka: ['apache kafka', 'confluent kafka'],
   nodejs: ['node js', 'node.js'],
@@ -173,11 +175,6 @@ export function stem(word) {
 
 export function isContentWord(token) {
   return token.length > 1 && token !== BOUNDARY && !STOPWORDS.has(token) && !/^\d+$/.test(token);
-}
-
-/** Content stems for similarity scoring. */
-export function contentStems(text) {
-  return tokenize(text).filter(isContentWord).map(stem);
 }
 
 /** Term-frequency map with optional weight. */

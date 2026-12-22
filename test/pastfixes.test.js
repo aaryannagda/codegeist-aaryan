@@ -106,7 +106,7 @@ describe('Gate 1: same bug or not', () => {
 
   it('explains a match', () => {
     const r = scored.find((p) => p.id === 1).r;
-    expect(r.reasons[0]).toMatch(/same error: tokenexpirederror/);
+    expect(r.reasons[0]).toMatch(/same error: TokenExpiredError/);
     expect(r.score).toBeGreaterThanOrEqual(LIKELY);
   });
 
