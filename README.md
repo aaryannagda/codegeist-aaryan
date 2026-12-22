@@ -36,6 +36,10 @@ Writing decisions down is already easy. Getting new work to respect them is the 
 - mark the work as an **intentional exception**, with a note, or
 - **propose a change**. If the team accepts it, the new decision replaces the old one and the history is kept.
 
+Precedent keeps its own warnings honest. When the issue is closed, changed or marked intentional, or the decision is replaced, it rewrites its comment to say the conflict is resolved, and why.
+
+**Not every decision is for everyone.** When you add or edit a decision, *Applies to* can limit it to Jira issues in certain projects, or with certain components or labels. A rule for the mobile team then stays out of the billing team's tickets.
+
 It also helps with the work around decisions:
 
 | Feature | What it tells you |
@@ -102,7 +106,7 @@ These examples use the sample decisions, and you can paste them into **Try it**:
 
 Pull requests work the same way. If `package.json` swaps `pg` for `mongoose`, Precedent reads it as "adopt MongoDB, remove PostgreSQL".
 
-**Private work stays private.** "Fixed before?" and "Related work" re-read every match with the viewer's own permissions, so nobody learns about an issue they cannot open.
+**Private work stays private.** The conflict list, "Fixed before?" and "Related work" only show issues and pages the viewer can open themselves. The same goes for answers to Rovo and coding agents.
 
 ## Built on Atlassian
 
@@ -132,7 +136,7 @@ Pull requests work the same way. If `package.json` swaps `pg` for `mongoose`, Pr
 
 ## Testing
 
-**Automated tests:** 217 unit and integration tests cover the matching engine, the page readers and the full path from a new issue to a comment, an exception, a proposal and its acceptance.
+**Automated tests:** 243 unit and integration tests cover the matching engine, the page readers and the full path from a new issue to a comment, an exception, a proposal and its acceptance.
 
 **Matching quality:** 106 labelled examples, run with `npm run eval`. At the default sensitivity:
 
@@ -146,7 +150,7 @@ The two misses were still flagged, as "possible" instead of "conflict". We wrote
 
 **Checked on live Atlassian sites,** with test issues, pages and pull requests:
 
-- **Decisions:** issue comments and the panel, importing Confluence pages, the ledger, the Rovo agent, the MCP tools from Claude Code, JQL, review reminders and a scan of 2,000 issues.
+- **Decisions:** issue comments and the panel, importing Confluence pages, the ledger, the Rovo agent, the MCP tools from Claude Code, JQL, review reminders and a scan of 2,000 issues. Closing an issue, or retiring a decision, resolved the comment within ten seconds.
 - **Pull requests:** one titled "Move orders to MongoDB" and one that only added `cypress` to `package.json` both failed the check. One that added a harmless library passed.
 - **Fixed before?:** a new report of the same crash, in different words, was matched to the old bug. Precedent showed *Fix was reverted* after its fix was rolled back in Bitbucket. A different checkout bug was not matched.
 - **Related work and the Teamwork Graph:** a matching epic in another project and its owner, linked pull requests, a goal and its *at risk* status, and the owners of a decision's page.
@@ -162,7 +166,9 @@ The two misses were still flagged, as "possible" instead of "conflict". We wrote
 - **Pull request checks read the title, the description and dependency files, not source code.** A new `import` without a dependency change is not seen.
 - **Blocking a merge needs Bitbucket Premium.** On other plans the check fails visibly but does not stop the merge.
 - **A backlog scan covers the 2,000 most recently updated open issues.** New and edited issues are always checked.
+- **"Applies to" limits cover Jira issues only.** Confluence pages, pull requests and text you type in are checked against every decision.
 - **Look-back windows:** "Fixed before?" searches two years of fixes and "Related work" the last 90 days. You can change both in the settings.
+- **Deleting a decision is permanent,** and the page it came from will not bring it back unless someone imports that page again. Deprecate a decision instead to keep its history.
 - **Decisions are not in Rovo Search yet.** The Teamwork Graph connector for this is written and tested, but turned off: it needs Atlassian's connector early access ([details](#teamwork-graph-connector)).
 - **Not in the *Runs on Atlassian* program,** because the Bitbucket check accepts calls from outside the app ([details](#runs-on-atlassian)).
 - **Some building blocks are Forge previews:** Teamwork Graph, `rovo:mcp` and Forge LLMs. If one is unavailable, Precedent leaves that part out and keeps working.
@@ -179,7 +185,7 @@ No Atlassian account needed. Use **Node.js 24.22.1 or later**.
 git clone https://github.com/aaryannagda/codegeist-aaryan.git
 cd codegeist-aaryan
 npm ci
-npm test             # 217 unit and integration tests
+npm test             # 243 unit and integration tests
 npm run eval         # matching quality on 106 labelled examples
 npm run typecheck    # types of the shared data contracts
 npm run check        # bundles the backend and the three screens, to catch import errors
@@ -294,3 +300,7 @@ The web trigger for Bitbucket checks accepts calls from outside, which takes the
 | `test/`, `scripts/eval.mjs` | Tests, labelled examples and the quality report |
 
 </details>
+
+## License
+
+[MIT](LICENSE)

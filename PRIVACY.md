@@ -1,6 +1,6 @@
 # Precedent: Privacy Policy
 
-_Effective 21 December 2026_
+_Effective 22 December 2026_
 
 Precedent is an Atlassian Forge app built by Aaryan Nagda, an independent developer, for Atlassian Codegeist 2026. This policy explains what data the app reads, what it stores, and where.
 
@@ -28,13 +28,17 @@ Precedent runs entirely on Atlassian's Forge platform. It has no servers of its 
 
 ## What the app does in your products
 
-When it finds a new conflict, Precedent adds one comment to the Jira issue. You can turn this off in the Decision Ledger settings.
+When it finds a new conflict, Precedent adds one comment to the Jira issue, and later edits that same comment when the conflict is resolved. You can turn this off in the Decision Ledger settings.
 
 Precedent also writes a `precedent` property on each checked issue (its verdict and the ids of the decisions involved, never other content), so JQL and Jira Automation can use it. You can turn this off in the settings.
 
 If an admin sets up review reminders, Precedent creates one Jira task per decision that is due for review, in the project the admin chose.
 
 If an admin connects the Teamwork Graph connector, Precedent writes each decision (the same fields as the ledger) into your organisation's Teamwork Graph, readable by everyone on the site, so Rovo Search can find it. Disconnecting removes them.
+
+## Who can see what
+
+Decisions are visible to everyone who can open the Decision Ledger on your site, including decisions imported from Confluence pages. Issues and pages are not: Precedent checks them as an app, and before it shows a title, a quote or a match to a person or an agent, it confirms with Jira or Confluence that this person can open it. The titles of pull requests checked through the companion app appear in the ledger's activity feed, to everyone who can open the ledger.
 
 ## What the app does not do
 

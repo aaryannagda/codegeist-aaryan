@@ -1,7 +1,7 @@
 {
   "name": "precedent",
-  "version": "1.0.0",
-  "description": "Precedent: checks new Jira work and Confluence pages against the decisions your team already made, and exposes those decisions to Rovo and to coding agents over MCP.",
+  "version": "3.0.0",
+  "description": "Precedent: checks new Jira work, Confluence pages and pull requests against the decisions your team already made, and exposes those decisions to Rovo and to coding agents over MCP.",
   "private": true,
   "license": "MIT",
   "scripts": {
