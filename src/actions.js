@@ -319,7 +319,7 @@ export async function findRelatedWorkAction(payload, context) {
     status: m.status || null,
     team: m.team || null,
     owner: m.owner?.name || null,
-    progress: m.progress ? `${m.progress.done}/${m.progress.total} child issues done` : null,
+    progress: m.progress?.total ? `${m.progress.done}/${m.progress.total} child issues done` : null,
     pullRequests: m.pullRequests ?? null,
     goals: (m.goals || []).map((g) => `${g.name}${g.state ? ` (${g.state.toLowerCase().replace(/_/g, ' ')})` : ''}`),
     deployment: m.deployment?.text || null,

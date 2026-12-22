@@ -63,7 +63,8 @@ function recency(resolved, now, lookbackDays) {
 function ago(resolved, now) {
   const days = Math.round((now - Date.parse(resolved)) / 86400e3);
   if (!(days >= 0)) return '';
-  if (days < 45) return `${Math.max(1, days)} day${days === 1 ? '' : 's'} ago`;
+  if (days < 1) return 'today';
+  if (days < 45) return `${days} day${days === 1 ? '' : 's'} ago`;
   if (days < 540) return `${Math.round(days / 30)} months ago`;
   return `${(days / 365).toFixed(1)} years ago`;
 }

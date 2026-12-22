@@ -309,7 +309,7 @@ modules:
       function: pr-check
       response:
         type: dynamic
-  # Stage-2 AI second opinion (off until an admin turns it on in the ledger's Setup tab)
+  # Stage-2 AI second opinion (off until an admin turns it on in the ledger's Import & settings tab)
   llm:
     - key: precedent-llm
       model:

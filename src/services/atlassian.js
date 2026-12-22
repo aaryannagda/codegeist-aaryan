@@ -17,7 +17,10 @@ async function json(res, what) {
     if (res.status === 429) err.retryAfter = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 10;
     throw err;
   }
-  return res.status === 204 ? null : res.json();
+  if (res.status === 204) return null;
+  // some writes (issue properties, issue links) succeed with 200 or 201 and an empty body
+  const body = await res.text();
+  return body ? JSON.parse(body) : null;
 }
 
 // ---------------------------------------------------------------- site

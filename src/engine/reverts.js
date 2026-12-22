@@ -1,6 +1,6 @@
 // Did a past fix hold? Three signals, read without any LLM:
-//   1. pull requests linked to the past bug: an exact `Revert "<title>"` means the fix was reverted;
-//      rollback wording in a hand-written PR only *suggests* it
+//   1. pull requests linked to the past bug: a merged `Revert "<title>"` means the fix was reverted;
+//      rollback wording in a hand-written PR, or a revert still open, only *suggests* it
 //   2. the bug's status history: Done, then reopened
 //   3. issue links: a later bug "is caused by" or is a "regression of" this one
 //   4. deployments of the fix (Teamwork Graph): a deployment that was rolled back
@@ -10,6 +10,10 @@
 const REVERT_TITLE_RE = /^\s*revert\s+["“'](.+?)["”']\s*$/i;
 const ROLLBACK_RE = /\b(?:revert(?:s|ed|ing)?|roll(?:ed|ing)?[\s-]?back|rollback|undo(?:es|ne)?|back(?:ed|ing)?[\s-]?out|backout)\b/i;
 const REGRESSION_LINK_RE = /\b(?:caused by|causes|regression|regressed|broke|breaks|introduced by)\b/i;
+
+// Bitbucket writes `Revert "Title (pull request #4)"`; squash merges add `(#4)` to the title itself
+const PR_NUMBER_RE = /\s*\((?:pull request\s*)?#\d+\)\s*$/i;
+const plainTitle = (t) => String(t || '').replace(PR_NUMBER_RE, '').trim().toLowerCase();
 
 export const OUTCOME_LABELS = {
   reverted: 'Fix was reverted',
@@ -21,17 +25,20 @@ export const OUTCOME_LABELS = {
 };
 
 /**
- * @param {{title?: string}} pr
+ * @param {{title?: string, status?: string}} pr status: OPEN, MERGED or DECLINED when the tool reports it
  * @param {string[]} [fixTitles] titles of the PRs that fixed the bug, to tie a revert to its fix
  * @returns {'reverted' | 'possible_revert' | null}
  */
 export function classifyPullRequest(pr, fixTitles = []) {
   const title = String(pr?.title || '');
+  const status = String(pr?.status || '').toUpperCase();
+  if (status === 'DECLINED') return null; // never took effect
   const exact = REVERT_TITLE_RE.exec(title);
   if (exact) {
+    if (status === 'OPEN') return 'possible_revert';
     if (!fixTitles.length) return 'reverted';
-    const inner = exact[1].trim().toLowerCase();
-    return fixTitles.some((t) => String(t).trim().toLowerCase() === inner) ? 'reverted' : 'possible_revert';
+    const inner = plainTitle(exact[1]);
+    return fixTitles.some((t) => plainTitle(t) === inner) ? 'reverted' : 'possible_revert';
   }
   return ROLLBACK_RE.test(title) ? 'possible_revert' : null;
 }

@@ -155,6 +155,24 @@ const POLICY = {
 };
 const WORK = 'Ship the payments release to production on Friday evening after the freeze';
 
+describe('a package.json written on one line', () => {
+  const diffOf = (before, after) => ['diff --git a/package.json b/package.json', '--- a/package.json', '+++ b/package.json', '@@ -1 +1 @@', ...before.split('\n').map((l) => `-${l}`), ...after.split('\n').map((l) => `+${l}`)].join('\n');
+  const ONE_LINE = '{ "name": "shop", "version": "1.0.0", "scripts": { "test": "vitest run" }, "dependencies": { "mongoose": "^8.0.0" } }';
+
+  it('sees a library added inside the line', () => {
+    const ch = dependencyChanges(diffOf(ONE_LINE, ONE_LINE.replace('"mongoose"', '"cypress": "^13.0.0", "mongoose"')));
+    expect(ch.added.map((a) => a.product)).toEqual(['Cypress']);
+    expect(ch.removed).toEqual([]);
+  });
+
+  it('does not call a library new because the file was reformatted', () => {
+    const pretty = '{\n  "name": "shop",\n  "version": "1.0.0",\n  "dependencies": {\n    "date-fns": "^3.6.0",\n    "mongoose": "^8.0.0"\n  }\n}';
+    const ch = dependencyChanges(diffOf(ONE_LINE, pretty));
+    expect(ch.added.flatMap((a) => a.packages)).toEqual(['date-fns']);
+    expect(ch.removed).toEqual([]);
+  });
+});
+
 describe('AI second opinion: only verified quotes count', () => {
   it('picks on-topic findings the matcher could not settle', () => {
     const findings = [

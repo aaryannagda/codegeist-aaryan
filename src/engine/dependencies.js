@@ -101,6 +101,13 @@ export function packageFromLine(kind, line) {
   }
 }
 
+/** Every package a manifest line names: a package.json can hold several, or all of them, on one line. */
+export function packagesFromLine(kind, line) {
+  if (kind !== 'npm') return [packageFromLine(kind, line)].filter(Boolean);
+  const pairs = String(line || '').match(/"@?[\w.\-/]+"\s*:\s*"[^"]*"/g) || [];
+  return pairs.map((p) => packageFromLine('npm', p)).filter(Boolean);
+}
+
 // Well-known packages, images and providers, by the product name a decision would use.
 const KNOWN = {
   mongodb: 'MongoDB', mongoose: 'MongoDB', pymongo: 'MongoDB', motor: 'MongoDB', mongoid: 'MongoDB', mongo: 'MongoDB',
@@ -174,8 +181,8 @@ export function dependencyChanges(diff) {
   for (const f of splitDiff(diff)) {
     const kind = manifestKind(f.path);
     if (!kind) continue;
-    const added = new Set(f.added.map((l) => packageFromLine(kind, l)).filter(Boolean));
-    const removed = new Set(f.removed.map((l) => packageFromLine(kind, l)).filter(Boolean));
+    const added = new Set(f.added.flatMap((l) => packagesFromLine(kind, l)));
+    const removed = new Set(f.removed.flatMap((l) => packagesFromLine(kind, l)));
     const file = f.path.split('/').pop();
     for (const p of added) if (!removed.has(p)) put(add, productName(p), p, file);
     for (const p of removed) if (!added.has(p)) put(rem, productName(p), p, file);

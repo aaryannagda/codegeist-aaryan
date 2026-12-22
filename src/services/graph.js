@@ -43,13 +43,15 @@ const GOALS_QUERY = `query precedent_workItemGoals($id: ID!) {
   }
 }`;
 
+// `state` is an enum on one type and a string on the other: without aliases the graph rejects the
+// whole query (FieldsConflict)
 const ARTIFACTS_QUERY = `query precedent_devArtifacts($id: ID!) {
   jiraWorkItemDevelopmentArtifacts(id: $id, first: 25) {
     edges {
       node {
         __typename
-        ... on ExternalDeployment { id displayName url state lastUpdatedAt environment { displayName type } }
-        ... on ExternalBuild { id displayName url state lastUpdatedAt }
+        ... on ExternalDeployment { id displayName url deploymentState: state lastUpdatedAt environment { displayName type } }
+        ... on ExternalBuild { id displayName url buildState: state lastUpdatedAt }
       }
     }
   }
@@ -151,11 +153,11 @@ export async function developmentStatus(cloudId, issueId) {
   const byNewest = (a, b) => String(b.at || '').localeCompare(String(a.at || ''));
   const deployments = all
     .filter((n) => n.__typename === 'ExternalDeployment')
-    .map((n) => ({ name: n.displayName || '', url: n.url || null, state: n.state || 'UNKNOWN', environment: n.environment?.displayName || '', environmentType: n.environment?.type || 'UNMAPPED', at: n.lastUpdatedAt || null }))
+    .map((n) => ({ name: n.displayName || '', url: n.url || null, state: n.deploymentState || 'UNKNOWN', environment: n.environment?.displayName || '', environmentType: n.environment?.type || 'UNMAPPED', at: n.lastUpdatedAt || null }))
     .sort(byNewest);
   const builds = all
     .filter((n) => n.__typename === 'ExternalBuild')
-    .map((n) => ({ name: n.displayName || '', url: n.url || null, state: String(n.state || 'UNKNOWN').toUpperCase(), at: n.lastUpdatedAt || null }))
+    .map((n) => ({ name: n.displayName || '', url: n.url || null, state: String(n.buildState || 'UNKNOWN').toUpperCase(), at: n.lastUpdatedAt || null }))
     .sort(byNewest);
   return { deployments, builds, unavailable: deployments.length || builds.length ? null : unavailable || null };
 }

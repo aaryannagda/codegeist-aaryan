@@ -90,6 +90,11 @@ function response(body, status = 200, headers = {}) {
   return { ok: status < 400, status, headers: { get: (h) => headers[h.toLowerCase()] ?? null }, json: async () => body, text: async () => JSON.stringify(body) };
 }
 
+// What Jira really answers to a property write or a new issue link: success, and no body at all
+function emptyResponse(status = 201) {
+  return { ...response(null, status), json: async () => JSON.parse(''), text: async () => '' };
+}
+
 // @forge/events: pushed events wait here until a test delivers them to the worker
 const queued = [];
 let rateLimitSearchOnce = false;
@@ -187,7 +192,7 @@ async function jira(path, opts = {}, asUser = false) {
   if (p && opts.method === 'PUT') {
     propertyWrites.push({ issue: p[1], key: p[2], value: JSON.parse(opts.body) });
     issueProperties.set(`${p[1]}:${p[2]}`, JSON.parse(opts.body));
-    return response(null, 204);
+    return emptyResponse(201);
   }
   if (/^\/rest\/api\/3\/issue\/createmeta\/[\w-]+\/issuetypes/.test(path)) return response({ issueTypes: [{ id: '10002', name: 'Sub-task', subtask: true }, { id: '10001', name: 'Task', subtask: false }] });
   if (path === '/rest/api/3/issue' && opts.method === 'POST') {
@@ -200,7 +205,7 @@ async function jira(path, opts = {}, asUser = false) {
   if (path.startsWith('/rest/api/3/field')) return response([{ id: 'customfield_10001', name: 'Team', custom: true, schema: { custom: 'com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team' } }]);
   if (path.startsWith('/rest/api/3/issueLink')) {
     createdLinks.push(JSON.parse(opts.body));
-    return response({}, 201);
+    return emptyResponse(201);
   }
   let cl = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/changelog/.exec(path);
   if (cl) return response({ values: changelogs.get(cl[1]) || [] });
@@ -281,8 +286,11 @@ vi.mock('@forge/api', () => {
         return response({ data });
       }
       if (query.includes('jiraWorkItemDevelopmentArtifacts')) {
+        // the two types give `state` different types, so the real graph rejects a query that asks for both unaliased
+        if ((query.match(/(?<!: )\bstate\b/g) || []).length > 1)
+          return response({ data: null, errors: [{ message: "Validation error (FieldsConflict) : 'jiraWorkItemDevelopmentArtifacts/edges/node/state' : returns different types 'ExternalDeploymentState' and 'String'" }] });
         const deps = devByIssueId.get(String(variables.id).split('/').pop()) || [];
-        return response({ data: { jiraWorkItemDevelopmentArtifacts: edges(deps, 'ExternalDeployment') } });
+        return response({ data: { jiraWorkItemDevelopmentArtifacts: edges(deps.map(({ state, ...d }) => ({ ...d, deploymentState: state })), 'ExternalDeployment') } });
       }
       return response({ data: { owners: { edges: [{ node: { __typename: 'AtlassianUser', accountId: 'u1', name: 'Priya Shah' } }] }, contributors: { edges: [] } } });
     },

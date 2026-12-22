@@ -45,6 +45,22 @@ describe('did the fix hold?', () => {
     expect(classifyPullRequest({ title: 'Fix token refresh race' })).toBeNull();
   });
 
+  it('recognises the titles Bitbucket and GitHub really write', () => {
+    const fix = 'PLAT-33513 Refresh expired card tokens before charging';
+    expect(classifyPullRequest({ title: `Revert "${fix} (pull request #4)"`, status: 'MERGED' }, [fix])).toBe('reverted');
+    expect(classifyPullRequest({ title: `Revert "${fix} (#4)"`, status: 'MERGED' }, [`${fix} (#4)`])).toBe('reverted');
+    expect(classifyPullRequest({ title: 'Revert "Something else (pull request #4)"', status: 'MERGED' }, [fix])).toBe('possible_revert');
+  });
+
+  it('does not say a fix was reverted before the revert is merged', () => {
+    const fix = { title: 'Fix token refresh race', status: 'MERGED' };
+    const revert = (status) => fixOutcome({ prs: [fix, { title: 'Revert "Fix token refresh race"', status }] }).state;
+    expect(revert('MERGED')).toBe('reverted');
+    expect(revert('OPEN')).toBe('possible_revert');
+    expect(revert('DECLINED')).toBe('no_revert_detected');
+    expect(revert(undefined)).toBe('reverted'); // a tool that does not report a status
+  });
+
   it('finds a reopening in the status history', () => {
     const transitions = [
       { at: '2026-05-01', from: 'To Do', to: 'Done', fromId: '1', toId: '3' },
@@ -68,6 +84,12 @@ describe('did the fix hold?', () => {
 });
 
 describe('Gate 1: same bug or not', () => {
+  it.each([[0, 'fixed today'], [1, 'fixed 1 day ago'], [3, 'fixed 3 days ago']])('says when a fix from %i days ago landed', (days, text) => {
+    const bug = { summary: 'Checkout crashes with CardTokenExpiredError' };
+    const { reasons } = scorePastBug(bug, { ...bug, resolved: new Date(NOW - days * 86400e3).toISOString() }, { now: NOW });
+    expect(reasons).toContain(text);
+  });
+
   const scored = pairs.map((p) => ({ ...p, r: scorePastBug(p.current, p.candidate, { now: NOW }) }));
 
   it('never calls a hard negative likely the same bug', () => {
