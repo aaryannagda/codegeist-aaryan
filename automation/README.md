@@ -21,8 +21,9 @@ about two minutes in **Project settings > Automation > Create rule** (or **Setti
 Global automation** for every project). Each rule uses only built-in triggers and actions.
 
 > The property is written when Precedent checks an issue (on create, on edit, or from a backlog
-> scan). Issues created before the upgrade get it on their next check: run **Scan backlog** in
-> the Decision Ledger once after you upgrade.
+> scan). Issues created before the upgrade get it on their next check: run **Scan open issues**
+> in the Decision Ledger once after you upgrade. One scan covers the 2,000 most recently updated open
+> issues.
 
 ---
 
