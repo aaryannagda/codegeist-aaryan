@@ -37,13 +37,17 @@ export function keepManifestSections(diff, max = 300 * 1024) {
 
 const ids = (list) => (list || []).map((x) => x.decisionId).filter(Boolean);
 
-/** Precedent's answer as a merge check result: {success, message}. */
-export function mergeCheckResult(res) {
+/**
+ * Precedent's answer as a merge check result: {success, message}.
+ * @param {{diffRead?: boolean}} [opts] false when Bitbucket did not return the diff
+ */
+export function mergeCheckResult(res, { diffRead = true } = {}) {
   if (!res?.ok) return { success: true, message: 'Precedent could not reach the decision ledger, so this check is not blocking.' };
   const conflicts = ids(res.conflicts);
   const possible = ids(res.possible);
   if (conflicts.length) return { success: false, message: `Contradicts ${conflicts.join(', ')} in the decision ledger. See the Precedent comment.` };
   if (possible.length) return { success: true, message: `Worth checking ${possible.join(', ')} in the decision ledger.` };
+  if (!diffRead) return { success: true, message: 'The title and description are consistent with the decision ledger. Bitbucket did not return the diff, so dependencies were not checked.' };
   return { success: true, message: 'Consistent with the decision ledger.' };
 }
 
@@ -61,9 +65,14 @@ export async function runMergeCheck(event, deps) {
   const repo = event?.repository?.uuid;
   const prId = event?.pullrequest?.id;
   let res = null;
+  let diffRead = true;
   try {
     const pr = await deps.getPullRequest(ws, repo, prId);
-    const diff = await deps.getDiff(ws, repo, prId).catch(() => '');
+    const diff = await deps.getDiff(ws, repo, prId).catch((e) => {
+      console.warn('could not read the diff', e?.message || e);
+      diffRead = false;
+      return '';
+    });
     res = await deps.askPrecedent(cfg, {
       pullRequest: {
         id: pr?.id ?? prId,
@@ -95,7 +104,7 @@ export async function runMergeCheck(event, deps) {
       console.warn('could not comment on the pull request', e?.message || e);
     }
   }
-  return mergeCheckResult(res);
+  return mergeCheckResult(res, { diffRead });
 }
 
 /**

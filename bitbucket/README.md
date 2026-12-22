@@ -18,6 +18,8 @@ web trigger, and Precedent answers with the verdict.
   - A **conflict** fails the check, and the PR gets one comment that quotes the decision and its
     reason. The comment is posted again only when a new decision is involved.
   - A **possible** conflict passes, with a comment.
+  - If Bitbucket does not return the diff, only the title and description are checked, and the
+    message says so.
   - If Precedent cannot be reached, the check **passes** and says so. A ledger outage should not
     stop a release. To block merges on a conflict, tick *Required* when you add the check
     (Bitbucket Premium); otherwise it warns without blocking.
